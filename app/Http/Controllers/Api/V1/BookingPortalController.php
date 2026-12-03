@@ -19,6 +19,7 @@ use App\Services\Ticketoc\TicketocConnectionService;
 use App\Support\GuestPortalLayout;
 use App\Support\GuestPortalUnits;
 use App\Support\OtaPortalSchemas;
+use App\Support\PublicUploads;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -108,10 +109,10 @@ class BookingPortalController extends Controller
             $ext = 'jpg';
         }
         $name = Str::uuid()->toString().'.'.$ext;
-        $storedPath = $file->storeAs($dir, $name, 'public');
-
-        $suffix = '/storage/'.str_replace('\\', '/', $storedPath);
-        $url = rtrim($request->getSchemeAndHttpHost(), '/').$suffix;
+        $url = PublicUploads::store($file, $dir, $name);
+        if (str_starts_with($url, '/')) {
+            $url = rtrim($request->getSchemeAndHttpHost(), '/').$url;
+        }
 
         $row->update(['guest_portal_hero_image_url' => $url]);
 

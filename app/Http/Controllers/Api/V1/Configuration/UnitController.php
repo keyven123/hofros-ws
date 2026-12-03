@@ -11,6 +11,7 @@ use App\Http\Requests\Unit\UpdateUnitWeekScheduleRequest;
 use App\Http\Requests\Unit\UploadUnitImagesRequest;
 use App\Http\Resources\UnitResource;
 use App\Services\SubscriptionBillingService;
+use App\Support\PublicUploads;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Response;
 
@@ -85,8 +86,7 @@ class UnitController extends Controller
             if (count($merged) >= 20) {
                 break;
             }
-            $path = $file->store("units/{$request->user()->uuid}/{$unit->uuid}", 'public');
-            $merged[] = '/storage/' . str_replace('\\', '/', $path);
+            $merged[] = PublicUploads::store($file, "units/{$request->user()->uuid}/{$unit->uuid}");
         }
 
         $this->unitRepository->update($unit, ['images' => $merged]);

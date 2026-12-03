@@ -17,6 +17,20 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Public Uploads Disk
+    |--------------------------------------------------------------------------
+    |
+    | Where unit photos and direct-website hero images are stored: "public"
+    | (storage/app/public on this server) or "s3" (e.g. DigitalOcean Spaces,
+    | configured with the AWS_* variables below). Files are stored publicly
+    | readable and the saved URL comes from the disk.
+    |
+    */
+
+    'uploads_disk' => env('UPLOADS_DISK', 'public'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Filesystem Disks
     |--------------------------------------------------------------------------
     |

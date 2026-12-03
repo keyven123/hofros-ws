@@ -240,6 +240,28 @@ class BookingPortalTest extends ApiTestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
+    public function testUploadDirectWebsiteHeroStoresOnSpacesWhenUploadsDiskIsS3(): void
+    {
+        config(['filesystems.uploads_disk' => 's3']);
+        $spaces = \Illuminate\Support\Facades\Storage::fake('s3', ['url' => 'https://hofros.sgp1.cdn.digitaloceanspaces.com']);
+        $this->authenticate();
+
+        $response = $this->postJson('/api/v1/booking-portals/direct-website/hero-image', [
+            'image' => \Illuminate\Http\UploadedFile::fake()->image('hero.jpg', 1600, 900),
+        ])->assertOk();
+
+        $url = (string) $response->json('heroImageUrl');
+        $prefix = 'https://hofros.sgp1.cdn.digitaloceanspaces.com/guest-portal-heroes/'.$this->authUser->uuid.'/';
+        $this->assertStringStartsWith($prefix, $url);
+        $spaces->assertExists(substr($url, strlen('https://hofros.sgp1.cdn.digitaloceanspaces.com/')));
+        $this->assertDatabaseHas('booking_portal_connections', [
+            'user_uuid' => $this->authUser->uuid,
+            'portal_key' => 'direct_website',
+            'guest_portal_hero_image_url' => $url,
+        ]);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function testUploadDirectWebsiteHeroValidatesImage(): void
     {
         $this->authenticate();

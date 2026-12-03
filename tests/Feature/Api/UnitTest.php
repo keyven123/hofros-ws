@@ -215,6 +215,32 @@ class UnitTest extends ApiTestCase
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
+    public function testUploadImagesStoresOnSpacesWhenUploadsDiskIsS3(): void
+    {
+        config(['filesystems.uploads_disk' => 's3']);
+        $spaces = \Illuminate\Support\Facades\Storage::fake('s3', ['url' => 'https://hofros.sgp1.cdn.digitaloceanspaces.com']);
+        \Illuminate\Support\Facades\Storage::fake('public');
+        $owner = $this->authenticate();
+        $property = Property::factory()->create(['user_uuid' => $owner->uuid]);
+        $unit = Unit::factory()->create([
+            'user_uuid' => $owner->uuid,
+            'property_uuid' => $property->uuid,
+            'images' => ['/storage/units/old.png'],
+        ]);
+
+        $response = $this->postJson('/api/v1/configuration/units/'.$unit->uuid.'/images', [
+            'images' => [\Illuminate\Http\UploadedFile::fake()->image('photo.jpg', 800, 600)],
+        ])->assertOk();
+
+        $images = $response->json('data.images');
+        $this->assertSame('/storage/units/old.png', $images[0]);
+        $prefix = "https://hofros.sgp1.cdn.digitaloceanspaces.com/units/{$owner->uuid}/{$unit->uuid}/";
+        $this->assertStringStartsWith($prefix, $images[1]);
+        $spaces->assertExists(substr($images[1], strlen('https://hofros.sgp1.cdn.digitaloceanspaces.com/')));
+        $this->assertSame([], \Illuminate\Support\Facades\Storage::disk('public')->allFiles());
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
     public function testUploadImagesStopsAt20Total(): void
     {
         \Illuminate\Support\Facades\Storage::fake('public');
