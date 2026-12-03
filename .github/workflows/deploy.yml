@@ -1,0 +1,82 @@
+name: Test and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch: # "Run workflow" button for manual redeploys
+
+# Never run two deploys of this app at once; a newer push waits for the current one.
+concurrency:
+  group: deploy-hofros-ws
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, intl, gd, zip, bcmath, fileinfo
+          coverage: none
+
+      - name: Cache Composer packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.composer/cache/files
+          key: composer-${{ hashFiles('composer.lock') }}
+
+      - run: composer install --no-interaction --prefer-dist --no-progress
+
+      - name: Prepare environment
+        run: |
+          cp .env.example .env
+          php artisan key:generate
+
+      - run: php artisan test
+
+  deploy:
+    needs: test
+    runs-on: ubuntu-24.04
+    environment: production
+    steps:
+      - name: Set up SSH
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # Fails with a clear message when DEPLOY_KNOWN_HOSTS doesn't cover the server in DEPLOY_TARGET
+      # (otherwise ssh only says "Host key verification failed"). Prints fingerprints, never the secrets.
+      - name: Check the server's host key
+        env:
+          DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }}
+        run: |
+          host="${DEPLOY_TARGET#*@}"
+          host="${host%%:*}"
+          if [[ -z "$host" ]]; then echo "::error::DEPLOY_TARGET is empty."; exit 1; fi
+          echo "Keys saved in DEPLOY_KNOWN_HOSTS:"
+          ssh-keygen -lf ~/.ssh/known_hosts || echo "  (none readable: the secret is empty or malformed)"
+          echo "Keys the server offers right now:"
+          ssh-keyscan -T 10 "$host" 2>/dev/null | ssh-keygen -lf - || echo "  (no answer from the server on port 22)"
+          if ssh-keygen -F "$host" -f ~/.ssh/known_hosts >/dev/null; then
+            echo "OK: DEPLOY_KNOWN_HOSTS has an entry for the host in DEPLOY_TARGET."
+          else
+            echo "::error::DEPLOY_KNOWN_HOSTS has no entry for the host in DEPLOY_TARGET. Re-create it with: ssh-keyscan <that host>"
+            exit 1
+          fi
+
+      - name: Deploy on the server
+        env:
+          DEPLOY_TARGET: ${{ secrets.DEPLOY_TARGET }} # e.g. deploy@179.197.242.232
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}     # /srv/hofros/hofros-ws
+        run: ssh -i ~/.ssh/deploy_key -o BatchMode=yes "$DEPLOY_TARGET" "bash '$DEPLOY_PATH/scripts/deploy.sh'"
