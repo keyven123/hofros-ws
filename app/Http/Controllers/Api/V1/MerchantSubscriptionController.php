@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\SubscriptionBillingSetting;
 use App\Models\SubscriptionFeature;
 use App\Models\SubscriptionFeatureToggle;
 use App\Models\SubscriptionCheckout;
 use App\Models\SubscriptionPayment;
+use App\Models\SubscriptionPlan;
 use App\Services\Payments\PayMongoCheckoutService;
 use App\Services\SubscriptionBillingService;
 use Illuminate\Http\JsonResponse;
@@ -169,12 +171,15 @@ class MerchantSubscriptionController extends Controller
             ->get()
             ->keyBy('feature_key');
 
+        $registrationKeys = SubscriptionBillingSetting::current()->registrationModuleKeys();
+
         $features = SubscriptionFeature::query()
             ->where('is_active', true)
             ->orderBy('sort_order')
             ->get()
-            ->map(function (SubscriptionFeature $feature) use ($toggles) {
+            ->map(function (SubscriptionFeature $feature) use ($toggles, $registrationKeys) {
                 $toggle = $toggles->get($feature->key);
+                $required = in_array($feature->key, SubscriptionPlan::REQUIRED_MODULES, true);
 
                 return [
                     'key' => $feature->key,
@@ -183,6 +188,9 @@ class MerchantSubscriptionController extends Controller
                     'monthlyPrice' => (float) $feature->monthly_price,
                     'currency' => $feature->currency,
                     'enabled' => (bool) ($toggle?->enabled),
+                    'includedOnRegistration' => in_array($feature->key, $registrationKeys, true),
+                    'required' => $required,
+                    'canDisable' => ! $required,
                 ];
             });
 
@@ -195,6 +203,10 @@ class MerchantSubscriptionController extends Controller
         return [
             'features' => $features,
             'invoice' => $invoice,
+            'registrationModules' => [
+                'keys' => $registrationKeys,
+                'requiredKeys' => SubscriptionPlan::REQUIRED_MODULES,
+            ],
         ];
     }
 }

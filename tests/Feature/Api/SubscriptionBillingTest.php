@@ -4,7 +4,9 @@ namespace Tests\Feature\Api;
 
 use App\Constants\GeneralConstants;
 use App\Models\Property;
+use App\Models\SubscriptionBillingSetting;
 use App\Models\SubscriptionFeature;
+use App\Models\SubscriptionFeatureToggle;
 use App\Models\SubscriptionPlan;
 use App\Models\Unit;
 use App\Models\User;
@@ -34,7 +36,9 @@ class SubscriptionBillingTest extends ApiTestCase
         SubscriptionFeature::query()->update(['monthly_price' => 0]);
         SubscriptionFeature::query()->where('key', 'messages')->update(['monthly_price' => 500]);
 
-        app(SubscriptionBillingService::class)->startFreeTrial($merchant->fresh());
+        $billing = app(SubscriptionBillingService::class);
+        $billing->startFreeTrial($merchant->fresh());
+        $billing->toggleFeature($merchant->uuid, 'messages', true);
         Unit::factory()->create([
             'user_uuid' => $merchant->uuid,
             'status' => Unit::STATUS_ACTIVE,
@@ -54,6 +58,45 @@ class SubscriptionBillingTest extends ApiTestCase
             ->assertJsonPath('invoice.postTrialEstimate.roomsSubtotal', 100)
             ->assertJsonPath('invoice.postTrialEstimate.modulesSubtotal', 500)
             ->assertJsonPath('invoice.postTrialEstimate.total', 600);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function testRegistrationOnlyActivatesConfiguredModules(): void
+    {
+        $merchant = User::factory()->create(['is_platform_admin' => false]);
+        SubscriptionPlan::query()->update(['is_active' => false]);
+        SubscriptionPlan::query()->create([
+            'name' => 'Up to 10 rooms',
+            'slug' => 'up-to-10-reg',
+            'description' => 'Room baseline.',
+            'price_per_room' => 100,
+            'base_price' => 0,
+            'currency' => 'PHP',
+            'max_rooms' => 10,
+            'modules' => [],
+            'sort_order' => 1,
+            'is_active' => true,
+        ]);
+
+        SubscriptionBillingSetting::current()->update([
+            'registration_module_keys' => SubscriptionPlan::DEFAULT_REGISTRATION_MODULES,
+        ]);
+
+        app(SubscriptionBillingService::class)->startFreeTrial($merchant->fresh());
+
+        $enabled = SubscriptionFeatureToggle::query()
+            ->where('user_uuid', $merchant->uuid)
+            ->where('enabled', true)
+            ->pluck('feature_key')
+            ->sort()
+            ->values()
+            ->all();
+
+        $expected = collect(SubscriptionPlan::DEFAULT_REGISTRATION_MODULES)->sort()->values()->all();
+        $this->assertSame($expected, $enabled);
+        $this->assertNotContains('messages', $enabled);
+        $this->assertNotContains('payment_gateway', $enabled);
+        $this->assertContains('billing', $enabled);
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
@@ -77,22 +120,23 @@ class SubscriptionBillingTest extends ApiTestCase
         SubscriptionFeature::query()->update(['monthly_price' => 0]);
         SubscriptionFeature::query()->where('key', 'messages')->update(['monthly_price' => 500]);
 
+        $billing = app(SubscriptionBillingService::class);
+        $billing->startFreeTrial($merchant->fresh());
+        $billing->toggleFeature($merchant->uuid, 'messages', true);
+
+        Unit::factory()->count(2)->create([
+            'user_uuid' => $merchant->uuid,
+            'property_uuid' => $property->uuid,
+            'status' => Unit::STATUS_ACTIVE,
+        ]);
+
+        $merchant->forceFill([
+            'trial_ends_at' => now()->subDay()->toDateString(),
+            'account_status' => 'active',
+        ])->save();
+
         $token = $merchant->createToken('merchant')->plainTextToken;
         $this->withToken($token);
-
-        $unitPayload = [
-            'propertyId' => $property->uuid,
-            'type' => 'Room',
-            'details' => 'A room',
-            'maxGuests' => 2,
-            'bedrooms' => 1,
-            'beds' => 1,
-            'pricePerNight' => 1000,
-            'status' => 'active',
-        ];
-
-        $this->postJson('/api/v1/configuration/units', [...$unitPayload, 'name' => 'Room 1'])->assertCreated();
-        $this->postJson('/api/v1/configuration/units', [...$unitPayload, 'name' => 'Room 2'])->assertCreated();
 
         $this->getJson('/api/v1/subscription/upcoming-invoice')
             ->assertOk()
@@ -104,15 +148,18 @@ class SubscriptionBillingTest extends ApiTestCase
             ->assertJsonPath('prorated', false)
             ->assertJsonFragment(['key' => 'messages', 'amount' => 500]);
 
-        $third = $this->postJson('/api/v1/configuration/units', [...$unitPayload, 'name' => 'Room 3'])->assertCreated();
+        $third = Unit::factory()->create([
+            'user_uuid' => $merchant->uuid,
+            'property_uuid' => $property->uuid,
+            'status' => Unit::STATUS_ACTIVE,
+        ]);
 
         $this->getJson('/api/v1/subscription/upcoming-invoice')
             ->assertOk()
             ->assertJsonPath('items.0.quantity', 3)
             ->assertJsonPath('total', 800);
 
-        $this->deleteJson('/api/v1/configuration/units/'.$third->json('data.uuid'))
-            ->assertOk();
+        $third->delete();
 
         $this->getJson('/api/v1/subscription/upcoming-invoice')
             ->assertOk()
@@ -151,6 +198,13 @@ class SubscriptionBillingTest extends ApiTestCase
         SubscriptionFeature::query()->update(['monthly_price' => 0]);
         $merchant = User::factory()->create(['is_platform_admin' => false]);
         $merchant->forceFill(['created_at' => now()->subMonths(3)])->save();
+        app(SubscriptionBillingService::class)->startFreeTrial($merchant->fresh());
+        $merchant->forceFill([
+            'trial_ends_at' => now()->subMonths(2)->toDateString(),
+            'account_status' => 'active',
+        ])->save();
+        app(SubscriptionBillingService::class)->toggleFeature($merchant->uuid, 'customers', true);
+
         $token = $merchant->createToken('merchant')->plainTextToken;
         $this->withToken($token);
 
@@ -187,6 +241,13 @@ class SubscriptionBillingTest extends ApiTestCase
         Config::set('services.paymongo.frontend_url', 'http://localhost:3000');
 
         $merchant = User::factory()->create(['is_platform_admin' => false]);
+        $billing = app(SubscriptionBillingService::class);
+        $billing->startFreeTrial($merchant->fresh());
+        $merchant->forceFill([
+            'trial_ends_at' => now()->subDay()->toDateString(),
+            'account_status' => 'active',
+        ])->save();
+        $billing->toggleFeature($merchant->uuid, 'messages', true);
         $this->withToken($merchant->createToken('merchant')->plainTextToken);
 
         Http::fake([

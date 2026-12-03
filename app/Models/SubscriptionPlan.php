@@ -26,7 +26,24 @@ class SubscriptionPlan extends Model
         'analytics' => 'Analytics',
         'portals' => 'Booking Portals',
         'configuration' => 'Configuration',
+        'payment_gateway' => 'Payment Gateway',
+        'billing' => 'Billing',
         'advanced' => 'Advanced',
+    ];
+
+    /** Modules turned on for every new merchant signup unless admin overrides. */
+    public const DEFAULT_REGISTRATION_MODULES = [
+        'dashboard',
+        'calendar',
+        'bookings',
+        'portals',
+        'configuration',
+        'billing',
+    ];
+
+    /** Always available and cannot be turned off by the merchant. */
+    public const REQUIRED_MODULES = [
+        'billing',
     ];
 
     protected $fillable = [

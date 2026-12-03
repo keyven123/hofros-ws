@@ -51,7 +51,7 @@ class SubscriptionBillingService
         );
 
         $this->syncRoomUsage($merchant);
-        $this->activateAllFeatures($merchant->uuid);
+        $this->activateRegistrationFeatures($merchant->uuid);
 
         return $subscription;
     }
@@ -89,6 +89,12 @@ class SubscriptionBillingService
         if (! $feature) {
             throw ValidationException::withMessages([
                 'feature_key' => 'That feature is not available.',
+            ]);
+        }
+
+        if (! $enabled && in_array($feature->key, SubscriptionPlan::REQUIRED_MODULES, true)) {
+            throw ValidationException::withMessages([
+                'feature_key' => $feature->name.' stays active so you can manage your subscription.',
             ]);
         }
 
@@ -198,7 +204,7 @@ class SubscriptionBillingService
         }
 
         $merchant = User::query()->where('uuid', $merchantId)->firstOrFail();
-        $this->activateAllFeatures($merchantId);
+        $this->ensureRequiredFeatures($merchantId);
 
         $rooms = $this->syncRoomUsage($merchantId);
         $unitPrice = round((float) $plan->price_per_room, 2);
@@ -264,8 +270,8 @@ class SubscriptionBillingService
             'maxRooms' => $plan->max_rooms,
             'pricePerRoom' => $unitPrice,
             'note' => $onTrial
-                ? 'Your free trial includes all modules. Billing starts when the trial ends.'
-                : 'Every active module is included. The due date is one month after registration, then the same date each month.',
+                ? 'Your free trial covers your currently activated modules. Billing starts when the trial ends.'
+                : 'Only modules you activate are billed. The due date is one month after registration, then the same date each month.',
             'items' => $items,
             'roomsSubtotal' => $onTrial ? 0.0 : $roomAmount,
             'modulesSubtotal' => $onTrial ? 0.0 : round($addonTotal, 2),
@@ -286,7 +292,26 @@ class SubscriptionBillingService
     }
 
     /**
-     * Record one activation per module for this merchant. Every active module is billed.
+     * Activate only the modules configured for new merchant registration.
+     */
+    public function activateRegistrationFeatures(string $merchantId): void
+    {
+        $keys = SubscriptionBillingSetting::current()->registrationModuleKeys();
+        $features = SubscriptionFeature::query()
+            ->where('is_active', true)
+            ->whereIn('key', $keys)
+            ->orderBy('sort_order')
+            ->get();
+
+        foreach ($features as $feature) {
+            $this->enableFeatureToggle($merchantId, $feature);
+        }
+
+        $this->ensureRequiredFeatures($merchantId);
+    }
+
+    /**
+     * @deprecated Prefer activateRegistrationFeatures for new signups.
      */
     public function activateAllFeatures(string $merchantId): void
     {
@@ -296,17 +321,34 @@ class SubscriptionBillingService
             ->get();
 
         foreach ($features as $feature) {
-            $toggle = SubscriptionFeatureToggle::query()->firstOrNew([
-                'user_uuid' => $merchantId,
-                'feature_key' => $feature->key,
-            ]);
-
-            $toggle->enabled = true;
-            $toggle->price_at_activation = $feature->monthly_price;
-            $toggle->enabled_at = $toggle->enabled_at ?: now();
-            $toggle->disabled_at = null;
-            $toggle->save();
+            $this->enableFeatureToggle($merchantId, $feature);
         }
+    }
+
+    public function ensureRequiredFeatures(string $merchantId): void
+    {
+        $features = SubscriptionFeature::query()
+            ->where('is_active', true)
+            ->whereIn('key', SubscriptionPlan::REQUIRED_MODULES)
+            ->get();
+
+        foreach ($features as $feature) {
+            $this->enableFeatureToggle($merchantId, $feature);
+        }
+    }
+
+    private function enableFeatureToggle(string $merchantId, SubscriptionFeature $feature): void
+    {
+        $toggle = SubscriptionFeatureToggle::query()->firstOrNew([
+            'user_uuid' => $merchantId,
+            'feature_key' => $feature->key,
+        ]);
+
+        $toggle->enabled = true;
+        $toggle->price_at_activation = $feature->monthly_price;
+        $toggle->enabled_at = $toggle->enabled_at ?: now();
+        $toggle->disabled_at = null;
+        $toggle->save();
     }
 
     public function openDueDate(User $user): Carbon

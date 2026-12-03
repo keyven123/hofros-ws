@@ -129,6 +129,29 @@ class AdminSubscriptionController extends Controller
         return response()->json($this->payload());
     }
 
+    public function updateRegistrationModules(Request $request): JsonResponse
+    {
+        $allowed = array_keys(SubscriptionPlan::MODULES);
+        $validated = $request->validate([
+            'module_keys' => ['required', 'array', 'min:1'],
+            'module_keys.*' => ['required', 'string', 'in:'.implode(',', $allowed)],
+        ]);
+
+        $keys = array_values(array_unique($validated['module_keys']));
+        foreach (SubscriptionPlan::REQUIRED_MODULES as $required) {
+            if (! in_array($required, $keys, true)) {
+                $keys[] = $required;
+            }
+        }
+
+        $settings = SubscriptionBillingSetting::current();
+        $settings->update([
+            'registration_module_keys' => $keys,
+        ]);
+
+        return response()->json($this->payload());
+    }
+
     public function assign(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -315,6 +338,9 @@ class AdminSubscriptionController extends Controller
                 ];
             });
 
+        $billing = SubscriptionBillingSetting::current();
+        $registrationKeys = $billing->registrationModuleKeys();
+
         $features = SubscriptionFeature::query()
             ->where('is_active', true)
             ->orderBy('sort_order')
@@ -325,9 +351,9 @@ class AdminSubscriptionController extends Controller
                 'description' => $feature->description,
                 'monthlyPrice' => (float) $feature->monthly_price,
                 'currency' => $feature->currency,
+                'includedOnRegistration' => in_array($feature->key, $registrationKeys, true),
+                'required' => in_array($feature->key, SubscriptionPlan::REQUIRED_MODULES, true),
             ]);
-
-        $billing = SubscriptionBillingSetting::current();
 
         return [
             'modules' => collect(SubscriptionPlan::MODULES)->map(fn (string $label, string $id) => [
@@ -343,6 +369,10 @@ class AdminSubscriptionController extends Controller
             ],
             'freeTrial' => [
                 'days' => $billing->freeTrialDays(),
+            ],
+            'registrationModules' => [
+                'keys' => $registrationKeys,
+                'requiredKeys' => SubscriptionPlan::REQUIRED_MODULES,
             ],
             'billingCycles' => $billing->billingCycles(),
         ];

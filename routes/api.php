@@ -125,6 +125,7 @@ Route::prefix('v1')->group(function (): void {
         Route::put('/subscriptions/features', [AdminSubscriptionController::class, 'updateFeatures']);
         Route::put('/subscriptions/billing-discounts', [AdminSubscriptionController::class, 'updateBillingDiscounts']);
         Route::put('/subscriptions/free-trial', [AdminSubscriptionController::class, 'updateFreeTrial']);
+        Route::put('/subscriptions/registration-modules', [AdminSubscriptionController::class, 'updateRegistrationModules']);
         Route::post('/subscriptions/assign', [AdminSubscriptionController::class, 'assign']);
         Route::get('/partner-portals', [AdminPartnerPortalController::class, 'index']);
         Route::put('/partner-portals', [AdminPartnerPortalController::class, 'updateMany']);

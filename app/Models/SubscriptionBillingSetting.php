@@ -5,6 +5,8 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Concerns\HasUuids;
 use Illuminate\Database\Eloquent\Model;
 
+// SubscriptionPlan referenced for default/required registration module keys.
+
 class SubscriptionBillingSetting extends Model
 {
     use HasUuids;
@@ -25,6 +27,7 @@ class SubscriptionBillingSetting extends Model
         'yearly_discount_percent',
         'two_year_discount_percent',
         'free_trial_days',
+        'registration_module_keys',
     ];
 
     protected function casts(): array
@@ -33,6 +36,7 @@ class SubscriptionBillingSetting extends Model
             'yearly_discount_percent' => 'integer',
             'two_year_discount_percent' => 'integer',
             'free_trial_days' => 'integer',
+            'registration_module_keys' => 'array',
         ];
     }
 
@@ -47,7 +51,34 @@ class SubscriptionBillingSetting extends Model
             'yearly_discount_percent' => self::DEFAULT_YEARLY_DISCOUNT,
             'two_year_discount_percent' => self::DEFAULT_TWO_YEAR_DISCOUNT,
             'free_trial_days' => self::DEFAULT_FREE_TRIAL_DAYS,
+            'registration_module_keys' => SubscriptionPlan::DEFAULT_REGISTRATION_MODULES,
         ]);
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function registrationModuleKeys(): array
+    {
+        $keys = is_array($this->registration_module_keys) ? $this->registration_module_keys : [];
+        $keys = array_values(array_unique(array_filter(array_map(
+            static fn ($key) => is_string($key) ? trim($key) : '',
+            $keys
+        ))));
+
+        if ($keys === []) {
+            $keys = SubscriptionPlan::DEFAULT_REGISTRATION_MODULES;
+        }
+
+        foreach (SubscriptionPlan::REQUIRED_MODULES as $required) {
+            if (! in_array($required, $keys, true)) {
+                $keys[] = $required;
+            }
+        }
+
+        $allowed = array_keys(SubscriptionPlan::MODULES);
+
+        return array_values(array_filter($keys, static fn (string $key) => in_array($key, $allowed, true)));
     }
 
     public function freeTrialDays(): int
