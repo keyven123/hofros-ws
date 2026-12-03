@@ -106,19 +106,28 @@ class BookingPortalTest extends ApiTestCase
         ]);
     }
 
+    private function markPortalConnected(string $portalKey): void
+    {
+        BookingPortalConnection::query()
+            ->where('user_uuid', $this->authUser->uuid)
+            ->where('portal_key', $portalKey)
+            ->update(['is_connected' => true, 'is_active' => true]);
+    }
+
     #[\PHPUnit\Framework\Attributes\Test]
-    public function testConnectPortalSucceeds(): void
+    public function testGenericConnectSendsCredentialPortalsToIntegrationPage(): void
     {
         $this->authenticate();
         $this->seedPortalRows();
 
-        $this->postJson('/api/v1/booking-portals/airbnb/connect')
-            ->assertOk()
-            ->assertJsonPath('channel.isConnected', true);
+        foreach (['airbnb', 'agoda', 'tripadvisor', 'booking_com'] as $portalKey) {
+            $this->postJson("/api/v1/booking-portals/{$portalKey}/connect")
+                ->assertStatus(422)
+                ->assertJsonPath('message', "Open the {$portalKey} integration page to enter OTA API credentials.");
+        }
 
-        $this->assertDatabaseHas('booking_portal_connections', [
+        $this->assertDatabaseMissing('booking_portal_connections', [
             'user_uuid' => $this->authUser->uuid,
-            'portal_key' => 'airbnb',
             'is_connected' => 1,
         ]);
     }
@@ -172,7 +181,7 @@ class BookingPortalTest extends ApiTestCase
     {
         $this->authenticate();
         $this->seedPortalRows();
-        $this->postJson('/api/v1/booking-portals/airbnb/connect')->assertOk();
+        $this->markPortalConnected('airbnb');
 
         $this->patchJson('/api/v1/booking-portals/airbnb/active', [
             'isActive' => false,
@@ -194,7 +203,7 @@ class BookingPortalTest extends ApiTestCase
     {
         $this->authenticate();
         $this->seedPortalRows();
-        $this->postJson('/api/v1/booking-portals/airbnb/connect')->assertOk();
+        $this->markPortalConnected('airbnb');
 
         $this->postJson('/api/v1/booking-portals/airbnb/sync')
             ->assertOk()
@@ -289,18 +298,6 @@ class BookingPortalTest extends ApiTestCase
             'user_uuid' => $this->authUser->uuid,
             'guest_portal_page_title' => null,
         ]);
-    }
-
-    #[\PHPUnit\Framework\Attributes\Test]
-    public function testConnectAlreadyConnectedReturnsMessage(): void
-    {
-        $this->authenticate();
-        $this->seedPortalRows();
-        $this->postJson('/api/v1/booking-portals/airbnb/connect')->assertOk();
-
-        $this->postJson('/api/v1/booking-portals/airbnb/connect')
-            ->assertOk()
-            ->assertJsonPath('message', 'This channel is already connected.');
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
