@@ -64,6 +64,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/availability', [PartnerTicketocController::class, 'availability']);
         Route::get('/units/{unitId}', [PartnerTicketocController::class, 'unit']);
         Route::post('/bookings', [PartnerTicketocController::class, 'storeBooking']);
+        Route::post('/bookings/{otaBookingId}/cancel', [PartnerTicketocController::class, 'cancelBooking']);
     });
 
     Route::get('/public/pricing', PublicPricingController::class);

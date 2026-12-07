@@ -96,6 +96,13 @@ class PartnerTicketocTest extends ApiTestCase
             ->assertJsonPath('created', false);
 
         $this->assertSame(1, Booking::query()->count());
+
+        $this->withHeader('X-Partner-Key', self::KEY)
+            ->postJson('/api/v1/partners/ticketoc/bookings/'.$otaBookingId.'/cancel')
+            ->assertOk()
+            ->assertJsonPath('cancelled', true);
+
+        $this->assertSame(Booking::STATUS_CANCELLED, Booking::query()->first()?->status);
     }
 
     #[Test]

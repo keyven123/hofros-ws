@@ -10,6 +10,7 @@ use App\Services\Ticketoc\HofrosStayCalendar;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 
 /**
  * Inventory and reservations for Ticketoc Stay, which sells Hofros rooms as an OTA.
@@ -128,6 +129,34 @@ class PartnerTicketocController extends Controller
             'reference' => $booking->reference,
             'created' => true,
         ], 201);
+    }
+
+    public function cancelBooking(string $otaBookingId): JsonResponse
+    {
+        if (! Str::isUuid($otaBookingId)) {
+            return response()->json(['message' => 'Booking not found.'], 404);
+        }
+
+        $reference = 'TKT'.substr(str_replace('-', '', $otaBookingId), 0, 20);
+        $booking = Booking::query()
+            ->where('reference', $reference)
+            ->where('source', Booking::SOURCE_TICKETOC)
+            ->first();
+
+        if ($booking === null) {
+            return response()->json(['message' => 'Booking not found.'], 404);
+        }
+
+        if ($booking->status !== Booking::STATUS_CANCELLED) {
+            $booking->status = Booking::STATUS_CANCELLED;
+            $booking->save();
+        }
+
+        return response()->json([
+            'booking_id' => $booking->uuid,
+            'reference' => $booking->reference,
+            'cancelled' => true,
+        ]);
     }
 
 }
