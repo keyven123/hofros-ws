@@ -17,19 +17,17 @@ class SaveTicketocConnectionRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'email' => ['required', 'email', 'max:190'],
-            'password' => ['required', 'string', 'min:6', 'max:255'],
+            'merchant_id' => ['required', 'uuid'],
         ];
     }
 
     /**
-     * @return array{email: string, password: string}
+     * @return array{merchant_id: string}
      */
     public function credentials(): array
     {
         return [
-            'email' => trim((string) $this->input('email')),
-            'password' => (string) $this->input('password'),
+            'merchant_id' => strtolower(trim((string) $this->input('merchant_id'))),
         ];
     }
 }

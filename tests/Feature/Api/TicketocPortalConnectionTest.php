@@ -8,17 +8,18 @@ use App\Models\PartnerPortalIntegration;
 use App\Models\Property;
 use App\Models\Unit;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
 
 class TicketocPortalConnectionTest extends ApiTestCase
 {
     #[\PHPUnit\Framework\Attributes\Test]
-    public function testTicketocConnectRequiresCredentials(): void
+    public function testTicketocConnectRequiresMerchantId(): void
     {
         $this->authenticate();
 
         $this->postJson('/api/v1/booking-portals/ticketoc/connect', [])
             ->assertStatus(422)
-            ->assertJsonValidationErrors(['email', 'password']);
+            ->assertJsonValidationErrors(['merchant_id']);
     }
 
     #[\PHPUnit\Framework\Attributes\Test]
@@ -38,6 +39,8 @@ class TicketocPortalConnectionTest extends ApiTestCase
     public function testTicketocSettingsAndConnectFlow(): void
     {
         $this->authenticate();
+        $merchantId = (string) Str::uuid();
+
         config([
             'services.ticketoc.base_url' => 'https://ticketoc.test/api/v1',
             'services.ticketoc.ota_partner_key' => 'tkoc_test_partner_key_1234567890',
@@ -48,30 +51,12 @@ class TicketocPortalConnectionTest extends ApiTestCase
         ]);
 
         Http::fake([
-            'https://ticketoc.test/api/v1/admin/login' => Http::response([
-                'access_token' => 'tok_test_123',
-                'token_type' => 'Bearer',
-                'expires_in' => now()->addHour()->toDateTimeString(),
-                'admin_user' => [
-                    'uuid' => 'admin-1',
-                    'email' => 'merchant@ticketoc.test',
-                    'organization_uuid' => 'org-1',
-                    'organization' => [
-                        'uuid' => 'org-1',
-                        'name' => 'Ticketoc Merchant',
-                    ],
+            'https://ticketoc.test/api/v1/integrations/stay/organizations/'.$merchantId => Http::response([
+                'ok' => true,
+                'data' => [
+                    'uuid' => $merchantId,
+                    'name' => 'Ticketoc Merchant',
                 ],
-            ]),
-            'https://ticketoc.test/api/v1/admin/me' => Http::response([
-                'uuid' => 'admin-1',
-                'organization_uuid' => 'org-1',
-            ]),
-            'https://ticketoc.test/api/v1/stays/stats' => Http::response([
-                'data' => ['total' => 3],
-            ]),
-            'https://ticketoc.test/api/v1/stays*' => Http::response([
-                'data' => [],
-                'meta' => ['total' => 3],
             ]),
             'https://ticketoc.test/api/v1/integrations/stay/inventory' => Http::response([
                 'ok' => true,
@@ -96,19 +81,20 @@ class TicketocPortalConnectionTest extends ApiTestCase
             ->assertJsonPath('channel.disconnectedActionKind', 'open_ticketoc_connect');
 
         $this->postJson('/api/v1/booking-portals/ticketoc/test', [
-            'email' => 'merchant@ticketoc.test',
-            'password' => 'secret123',
+            'merchant_id' => $merchantId,
         ])
             ->assertOk()
             ->assertJsonPath('result.ok', true)
+            ->assertJsonPath('result.merchantId', $merchantId)
+            ->assertJsonPath('result.organizationName', 'Ticketoc Merchant')
             ->assertJsonPath('result.listingCount', 1);
 
         $this->postJson('/api/v1/booking-portals/ticketoc/connect', [
-            'email' => 'merchant@ticketoc.test',
-            'password' => 'secret123',
+            'merchant_id' => $merchantId,
         ])
             ->assertOk()
             ->assertJsonPath('settings.isConnected', true)
+            ->assertJsonPath('settings.merchantId', $merchantId)
             ->assertJsonPath('settings.organizationName', 'Ticketoc Merchant')
             ->assertJsonPath('settings.listingCount', 1)
             ->assertJsonPath('channel.isConnected', true);
@@ -118,7 +104,7 @@ class TicketocPortalConnectionTest extends ApiTestCase
             'portal_key' => BookingPortalRepository::TICKETOC_KEY,
             'is_connected' => 1,
             'listing_count' => 1,
-            'external_organization_uuid' => 'org-1',
+            'external_organization_uuid' => $merchantId,
         ]);
 
         $this->postJson('/api/v1/booking-portals/'.BookingPortalRepository::TICKETOC_KEY.'/sync')
@@ -137,5 +123,6 @@ class TicketocPortalConnectionTest extends ApiTestCase
         $this->assertNotNull($row);
         $this->assertFalse((bool) $row->is_connected);
         $this->assertNull($row->external_api_secret);
+        $this->assertNull($row->external_organization_uuid);
     }
 }

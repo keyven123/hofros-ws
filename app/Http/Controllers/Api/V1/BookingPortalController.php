@@ -269,7 +269,7 @@ class BookingPortalController extends Controller
         }
 
         if ($portalKey === BookingPortalRepository::TICKETOC_KEY) {
-            throw new BookingPortalException('Open the Ticketoc integration page to enter Ticketoc API credentials.');
+            throw new BookingPortalException('Open the Ticketoc integration page to enter the Ticketoc merchant ID.');
         }
 
         if (OtaPortalSchemas::isSupported($portalKey)) {
@@ -316,15 +316,14 @@ class BookingPortalController extends Controller
         try {
             $result = $this->ticketocConnection->test(
                 $request->user()->uuid,
-                $credentials['email'],
-                $credentials['password'],
+                $credentials['merchant_id'],
             );
         } catch (RuntimeException $e) {
             throw new BookingPortalException($e->getMessage());
         }
 
         return response()->json([
-            'message' => 'Ticketoc credentials are valid.',
+            'message' => 'Ticketoc merchant ID is valid.',
             'result' => $result,
         ]);
     }
@@ -336,8 +335,7 @@ class BookingPortalController extends Controller
         try {
             $row = $this->ticketocConnection->connect(
                 $request->user()->uuid,
-                $credentials['email'],
-                $credentials['password'],
+                $credentials['merchant_id'],
             );
         } catch (RuntimeException $e) {
             throw new BookingPortalException($e->getMessage());

@@ -5,7 +5,6 @@ namespace App\Services\Ticketoc;
 use App\Http\Repositories\BookingPortalRepository;
 use App\Models\BookingPortalConnection;
 use App\Models\PartnerPortalIntegration;
-use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -13,7 +12,6 @@ use RuntimeException;
 final class TicketocConnectionService
 {
     public function __construct(
-        private TicketocClient $client,
         private BookingPortalRepository $portalRepository,
         private HofrosRoomCatalog $rooms,
         private TicketocStayConnectionService $stay,
@@ -35,52 +33,34 @@ final class TicketocConnectionService
     }
 
     /**
-     * @return array{ok: bool, organizationUuid: ?string, organizationName: ?string, listingCount: int, email: string, baseUrl: string}
+     * @return array{ok: bool, organizationUuid: string, organizationName: ?string, listingCount: int, merchantId: string, baseUrl: string}
      */
-    public function test(string $userUuid, string $email, string $password): array
+    public function test(string $userUuid, string $merchantId): array
     {
         $this->assertStayReady();
+        $merchantId = $this->normalizeMerchantId($merchantId);
         $baseUrl = $this->resolvePlatformBaseUrl();
-        $login = $this->client->login($baseUrl, $email, $password);
-        $this->client->me($baseUrl, $login['access_token']);
-        if (! filled($login['organization_uuid'])) {
-            throw new RuntimeException('This Ticketoc account is not linked to an organization.');
-        }
+        $resolved = $this->resolveOrganization($baseUrl, $merchantId);
 
         return [
             'ok' => true,
-            'organizationUuid' => $login['organization_uuid'],
-            'organizationName' => $login['organization_name'],
+            'organizationUuid' => $merchantId,
+            'organizationName' => $resolved['name'],
             'listingCount' => $this->roomCount($userUuid),
-            'email' => $email,
+            'merchantId' => $merchantId,
             'baseUrl' => $baseUrl,
         ];
     }
 
-    /**
-     * @return BookingPortalConnection
-     */
-    public function connect(string $userUuid, string $email, string $password): BookingPortalConnection
+    public function connect(string $userUuid, string $merchantId): BookingPortalConnection
     {
         $this->assertStayReady();
+        $merchantId = $this->normalizeMerchantId($merchantId);
         $baseUrl = $this->resolvePlatformBaseUrl();
-        $login = $this->client->login($baseUrl, $email, $password);
-        $this->client->me($baseUrl, $login['access_token']);
-        if (! filled($login['organization_uuid'])) {
-            throw new RuntimeException('This Ticketoc account is not linked to an organization.');
-        }
-        $captured = $this->pushRooms($userUuid, (string) $login['organization_uuid']);
+        $resolved = $this->resolveOrganization($baseUrl, $merchantId);
+        $captured = $this->pushRooms($userUuid, $merchantId);
 
         $row = $this->portalRepository->ticketocRow($userUuid);
-
-        $expiresAt = null;
-        if (! empty($login['expires_in'])) {
-            try {
-                $expiresAt = Carbon::parse((string) $login['expires_in']);
-            } catch (\Throwable) {
-                $expiresAt = now()->addHours(12);
-            }
-        }
 
         $meta = is_array($row->connection_meta) ? $row->connection_meta : [];
         $meta['environment'] = str_contains(strtolower($baseUrl), 'localhost') || str_contains(strtolower($baseUrl), '127.0.0.1')
@@ -96,12 +76,12 @@ final class TicketocConnectionService
             'last_synced_at' => now(),
             'has_sync_issue' => false,
             'external_base_url' => $baseUrl,
-            'external_merchant_email' => $email,
-            'external_api_secret' => $password,
-            'external_access_token' => $login['access_token'],
-            'external_token_expires_at' => $expiresAt,
-            'external_organization_uuid' => $login['organization_uuid'],
-            'external_organization_name' => $login['organization_name'],
+            'external_merchant_email' => null,
+            'external_api_secret' => null,
+            'external_access_token' => null,
+            'external_token_expires_at' => null,
+            'external_organization_uuid' => $merchantId,
+            'external_organization_name' => $resolved['name'],
             'connection_meta' => $meta,
         ]);
 
@@ -141,29 +121,15 @@ final class TicketocConnectionService
             throw new RuntimeException('Connect Ticketoc before syncing.');
         }
 
-        $baseUrl = $this->resolvePlatformBaseUrl();
-        $email = (string) $row->external_merchant_email;
-        $password = (string) $row->external_api_secret;
-        if ($email === '' || $password === '') {
-            throw new RuntimeException('Ticketoc credentials are incomplete. Reconnect the integration.');
+        $organizationUuid = $this->normalizeMerchantId((string) $row->external_organization_uuid);
+        if ($organizationUuid === '') {
+            throw new RuntimeException('Ticketoc merchant ID is missing. Reconnect the integration.');
         }
 
         try {
-            $login = $this->client->login($baseUrl, $email, $password);
-            $organizationUuid = (string) ($login['organization_uuid'] ?: $row->external_organization_uuid);
-            if ($organizationUuid === '') {
-                throw new RuntimeException('This Ticketoc account is not linked to an organization.');
-            }
+            $baseUrl = $this->resolvePlatformBaseUrl();
+            $resolved = $this->resolveOrganization($baseUrl, $organizationUuid);
             $captured = $this->pushRooms($userUuid, $organizationUuid);
-
-            $expiresAt = null;
-            if (! empty($login['expires_in'])) {
-                try {
-                    $expiresAt = Carbon::parse((string) $login['expires_in']);
-                } catch (\Throwable) {
-                    $expiresAt = now()->addHours(12);
-                }
-            }
 
             $meta = is_array($row->connection_meta) ? $row->connection_meta : [];
             $meta['last_validated_at'] = now()->toIso8601String();
@@ -174,10 +140,12 @@ final class TicketocConnectionService
                 'last_synced_at' => now(),
                 'has_sync_issue' => false,
                 'external_base_url' => $baseUrl,
-                'external_access_token' => $login['access_token'],
-                'external_token_expires_at' => $expiresAt,
-                'external_organization_uuid' => $login['organization_uuid'] ?: $row->external_organization_uuid,
-                'external_organization_name' => $login['organization_name'] ?: $row->external_organization_name,
+                'external_merchant_email' => null,
+                'external_api_secret' => null,
+                'external_access_token' => null,
+                'external_token_expires_at' => null,
+                'external_organization_uuid' => $organizationUuid,
+                'external_organization_name' => $resolved['name'] ?: $row->external_organization_name,
                 'connection_meta' => $meta,
             ]);
         } catch (RuntimeException $e) {
@@ -209,9 +177,7 @@ final class TicketocConnectionService
             'apiConfigured' => $platformEnabled && filled($platformBaseUrl),
             'platformEnabled' => $platformEnabled,
             'stayConnected' => filled(PartnerPortalIntegration::forPortal(BookingPortalRepository::TICKETOC_KEY)?->otaPartnerKey()),
-            'email' => $row->external_merchant_email,
-            'emailMasked' => $this->maskEmail($row->external_merchant_email),
-            'hasPassword' => filled($row->external_api_secret),
+            'merchantId' => $row->external_organization_uuid,
             'organizationUuid' => $row->external_organization_uuid,
             'organizationName' => $row->external_organization_name,
             'listingCount' => (int) $row->listing_count,
@@ -229,6 +195,54 @@ final class TicketocConnectionService
         if (! filled($key)) {
             throw new RuntimeException('Ticketoc Stay is not connected yet. Ask a Hofros admin to connect Stay under Partner integrations.');
         }
+    }
+
+    private function normalizeMerchantId(string $merchantId): string
+    {
+        return strtolower(trim($merchantId));
+    }
+
+    /**
+     * @return array{name: ?string}
+     */
+    private function resolveOrganization(string $baseUrl, string $merchantId): array
+    {
+        $this->assertStayReady();
+        $key = (string) PartnerPortalIntegration::forPortal(BookingPortalRepository::TICKETOC_KEY)?->otaPartnerKey();
+
+        try {
+            $response = Http::acceptJson()
+                ->timeout(12)
+                ->withToken($key)
+                ->withHeaders(['X-Partner-Key' => $key])
+                ->get($this->stay->organizationUrl($baseUrl, $merchantId));
+        } catch (ConnectionException) {
+            throw new RuntimeException('Ticketoc Stay could not be reached.');
+        }
+
+        if ($response->status() === 404) {
+            throw new RuntimeException('Ticketoc merchant ID was not found. Use the organization UUID from Ticketoc.');
+        }
+
+        if ($response->status() === 401) {
+            throw new RuntimeException('Ticketoc rejected the Stay partner key. Ask a Hofros admin to save the same key and connect again.');
+        }
+
+        if ($response->status() === 409) {
+            throw new RuntimeException('Ticketoc Stay is still disconnected. Ask a Hofros admin to click Connect Stay, then try again.');
+        }
+
+        if ($response->failed()) {
+            $message = trim((string) ($response->json('message') ?: 'Could not verify the Ticketoc merchant ID.'));
+            throw new RuntimeException($message);
+        }
+
+        $data = is_array($response->json('data')) ? $response->json('data') : (is_array($response->json()) ? $response->json() : []);
+        $name = isset($data['name']) ? trim((string) $data['name']) : null;
+
+        return [
+            'name' => $name !== '' ? $name : null,
+        ];
     }
 
     private function roomCount(string $userUuid): int
@@ -290,17 +304,5 @@ final class TicketocConnectionService
             'properties' => (int) ($result['properties'] ?? count($properties)),
             'rooms' => (int) ($result['rooms'] ?? $this->roomCount($userUuid)),
         ];
-    }
-
-    private function maskEmail(?string $email): ?string
-    {
-        if ($email === null || $email === '' || ! str_contains($email, '@')) {
-            return $email;
-        }
-
-        [$local, $domain] = explode('@', $email, 2);
-        $keep = min(2, strlen($local));
-
-        return substr($local, 0, $keep).str_repeat('•', max(1, strlen($local) - $keep)).'@'.$domain;
     }
 }

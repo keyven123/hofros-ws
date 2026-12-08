@@ -85,4 +85,12 @@ class TicketocStayConnectionService
     {
         return preg_replace('#/ping$#', '/inventory', $this->pingUrl($base)) ?: $this->pingUrl($base);
     }
+
+    public function organizationUrl(string $base, string $organizationUuid): string
+    {
+        $inventory = $this->inventoryUrl($base);
+
+        return preg_replace('#/inventory$#', '/organizations/'.rawurlencode($organizationUuid), $inventory)
+            ?: rtrim($base, '/').'/integrations/stay/organizations/'.rawurlencode($organizationUuid);
+    }
 }
