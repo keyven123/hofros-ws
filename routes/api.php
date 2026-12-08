@@ -186,6 +186,8 @@ Route::prefix('v1')->group(function (): void {
         Route::post('/booking-portals/ticketoc/test', [BookingPortalController::class, 'ticketocTest']);
         Route::post('/booking-portals/ticketoc/connect', [BookingPortalController::class, 'ticketocConnect']);
         Route::post('/booking-portals/ticketoc/disconnect', [BookingPortalController::class, 'ticketocDisconnect']);
+        Route::get('/booking-portals/ticketoc/rooms', [BookingPortalController::class, 'ticketocRooms']);
+        Route::put('/booking-portals/ticketoc/room-mappings', [BookingPortalController::class, 'ticketocMapRooms']);
         Route::get('/booking-portals/{portalKey}/ota/settings', [BookingPortalController::class, 'otaSettings'])
             ->where('portalKey', 'booking_com|airbnb|agoda|tripadvisor');
         Route::post('/booking-portals/{portalKey}/ota/test', [BookingPortalController::class, 'otaTest'])

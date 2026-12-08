@@ -93,4 +93,14 @@ class TicketocStayConnectionService
         return preg_replace('#/inventory$#', '/organizations/'.rawurlencode($organizationUuid), $inventory)
             ?: rtrim($base, '/').'/integrations/stay/organizations/'.rawurlencode($organizationUuid);
     }
+
+    public function organizationRoomsUrl(string $base, string $organizationUuid): string
+    {
+        return $this->organizationUrl($base, $organizationUuid).'/rooms';
+    }
+
+    public function roomMappingsUrl(string $base, string $organizationUuid): string
+    {
+        return $this->organizationUrl($base, $organizationUuid).'/room-mappings';
+    }
 }

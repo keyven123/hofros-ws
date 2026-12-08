@@ -5,6 +5,7 @@ namespace App\Services\Ticketoc;
 use App\Http\Repositories\BookingPortalRepository;
 use App\Models\BookingPortalConnection;
 use App\Models\PartnerPortalIntegration;
+use App\Models\Unit;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -58,7 +59,6 @@ final class TicketocConnectionService
         $merchantId = $this->normalizeMerchantId($merchantId);
         $baseUrl = $this->resolvePlatformBaseUrl();
         $resolved = $this->resolveOrganization($baseUrl, $merchantId);
-        $captured = $this->pushRooms($userUuid, $merchantId);
 
         $row = $this->portalRepository->ticketocRow($userUuid);
 
@@ -72,7 +72,7 @@ final class TicketocConnectionService
         $row->update([
             'is_connected' => true,
             'is_active' => true,
-            'listing_count' => $captured['rooms'],
+            'listing_count' => 0,
             'last_synced_at' => now(),
             'has_sync_issue' => false,
             'external_base_url' => $baseUrl,
@@ -129,14 +129,12 @@ final class TicketocConnectionService
         try {
             $baseUrl = $this->resolvePlatformBaseUrl();
             $resolved = $this->resolveOrganization($baseUrl, $organizationUuid);
-            $captured = $this->pushRooms($userUuid, $organizationUuid);
 
             $meta = is_array($row->connection_meta) ? $row->connection_meta : [];
             $meta['last_validated_at'] = now()->toIso8601String();
             $meta['last_error'] = null;
 
             $row->update([
-                'listing_count' => $captured['rooms'],
                 'last_synced_at' => now(),
                 'has_sync_issue' => false,
                 'external_base_url' => $baseUrl,
@@ -256,53 +254,184 @@ final class TicketocConnectionService
     }
 
     /**
-     * @return array{properties: int, rooms: int}
+     * Hofros rooms for this account, plus the Ticketoc Stay rooms the merchant created.
+     *
+     * @return array{hofrosRooms: list<array<string, mixed>>, ticketocRooms: list<array<string, mixed>>}
      */
-    private function pushRooms(string $userUuid, string $organizationUuid): array
+    public function roomCatalog(string $userUuid): array
     {
-        $this->assertStayReady();
-        $key = (string) PartnerPortalIntegration::forPortal(BookingPortalRepository::TICKETOC_KEY)?->otaPartnerKey();
-        $properties = $this->rooms->forUser($userUuid);
-        if ($properties === []) {
-            throw new RuntimeException('This Hofros account has no rooms to capture.');
-        }
+        $row = $this->connectedRow($userUuid);
+        $merchantId = $this->normalizeMerchantId((string) $row->external_organization_uuid);
+        $remote = $this->fetchTicketocRooms($this->resolvePlatformBaseUrl(), $merchantId);
 
-        foreach ($properties as &$property) {
-            $property['organization_uuid'] = $organizationUuid;
+        return [
+            'hofrosRooms' => $this->localRooms($userUuid),
+            'ticketocRooms' => array_map(fn (array $room) => [
+                'stayUuid' => $room['stay_uuid'] ?? null,
+                'stayName' => (string) ($room['stay_name'] ?? ''),
+                'stayStatus' => $room['stay_status'] ?? null,
+                'unitUuid' => $room['unit_uuid'] ?? null,
+                'unitName' => (string) ($room['unit_name'] ?? ''),
+                'pricePerNight' => $room['price_per_night'] ?? null,
+                'currency' => $room['currency'] ?? null,
+                'hofrosUnitId' => $room['hofros_unit_id'] ?? null,
+            ], $remote),
+        ];
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $mappings
+     * @return array{hofrosRooms: list<array<string, mixed>>, ticketocRooms: list<array<string, mixed>>, mapped: int}
+     */
+    public function saveRoomMappings(string $userUuid, array $mappings): array
+    {
+        $row = $this->connectedRow($userUuid);
+        $merchantId = $this->normalizeMerchantId((string) $row->external_organization_uuid);
+        $this->assertOwnedUnits($userUuid, $mappings);
+
+        $payload = [];
+        foreach ($mappings as $mapping) {
+            if (! is_array($mapping)) {
+                continue;
+            }
+            $payload[] = [
+                'stay_unit_uuid' => filled($mapping['stay_unit_uuid'] ?? null) ? strtolower((string) $mapping['stay_unit_uuid']) : null,
+                'hofros_unit_id' => strtolower((string) ($mapping['hofros_unit_id'] ?? '')),
+                'hofros_property_id' => filled($mapping['hofros_property_id'] ?? null) ? (string) $mapping['hofros_property_id'] : null,
+            ];
         }
-        unset($property);
 
         try {
-            $response = Http::acceptJson()
-                ->asJson()
-                ->timeout(20)
-                ->withToken($key)
-                ->withHeaders(['X-Partner-Key' => $key])
-                ->put($this->stay->inventoryUrl($this->resolvePlatformBaseUrl()), [
-                    'properties' => $properties,
+            $response = $this->ticketocRequest()
+                ->put($this->stay->roomMappingsUrl($this->resolvePlatformBaseUrl(), $merchantId), [
+                    'mappings' => $payload,
                 ]);
         } catch (ConnectionException) {
             throw new RuntimeException('Ticketoc Stay could not be reached.');
         }
+        $this->throwUnlessTicketocOk($response, 'Ticketoc did not save the room mapping.');
 
+        $mapped = (int) ($response->json('result.mapped') ?? 0);
+        $row->update([
+            'listing_count' => $mapped,
+            'last_synced_at' => now(),
+            'has_sync_issue' => false,
+        ]);
+
+        $catalog = $this->roomCatalog($userUuid);
+        $catalog['mapped'] = $mapped;
+
+        return $catalog;
+    }
+
+    private function connectedRow(string $userUuid): BookingPortalConnection
+    {
+        $row = $this->portalRepository->ticketocRow($userUuid);
+        if (! $row->is_connected || blank($row->external_organization_uuid)) {
+            throw new RuntimeException('Connect Ticketoc before mapping rooms.');
+        }
+
+        return $row;
+    }
+
+    /**
+     * @param  list<array<string, mixed>>  $mappings
+     */
+    private function assertOwnedUnits(string $userUuid, array $mappings): void
+    {
+        $ids = [];
+        foreach ($mappings as $mapping) {
+            if (! is_array($mapping)) {
+                continue;
+            }
+            $id = strtolower(trim((string) ($mapping['hofros_unit_id'] ?? '')));
+            if ($id !== '') {
+                $ids[] = $id;
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        if ($ids === []) {
+            return;
+        }
+
+        $owned = Unit::query()
+            ->where('user_uuid', $userUuid)
+            ->whereIn('uuid', $ids)
+            ->pluck('uuid')
+            ->map(fn ($uuid) => strtolower((string) $uuid))
+            ->all();
+
+        if (count($owned) !== count($ids)) {
+            throw new RuntimeException('Choose rooms from this Hofros account.');
+        }
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function localRooms(string $userUuid): array
+    {
+        $rooms = [];
+        foreach ($this->rooms->forUser($userUuid) as $property) {
+            $units = is_array($property['units'] ?? null) ? $property['units'] : [];
+            foreach ($units as $unit) {
+                if (! is_array($unit)) {
+                    continue;
+                }
+                $rooms[] = [
+                    'id' => $unit['id'] ?? null,
+                    'name' => $unit['name'] ?? '',
+                    'propertyId' => $property['id'] ?? null,
+                    'propertyName' => $property['name'] ?? '',
+                ];
+            }
+        }
+
+        return $rooms;
+    }
+
+    /**
+     * @return list<array<string, mixed>>
+     */
+    private function fetchTicketocRooms(string $baseUrl, string $merchantId): array
+    {
+        try {
+            $response = $this->ticketocRequest()->get($this->stay->organizationRoomsUrl($baseUrl, $merchantId));
+        } catch (ConnectionException) {
+            throw new RuntimeException('Ticketoc Stay could not be reached.');
+        }
+        $this->throwUnlessTicketocOk($response, 'Could not load Ticketoc Stay rooms.');
+        $rooms = $response->json('data.rooms');
+
+        return is_array($rooms) ? array_values(array_filter($rooms, 'is_array')) : [];
+    }
+
+    private function ticketocRequest(): \Illuminate\Http\Client\PendingRequest
+    {
+        $this->assertStayReady();
+        $key = (string) PartnerPortalIntegration::forPortal(BookingPortalRepository::TICKETOC_KEY)?->otaPartnerKey();
+
+        return Http::acceptJson()
+            ->asJson()
+            ->timeout(20)
+            ->withToken($key)
+            ->withHeaders(['X-Partner-Key' => $key]);
+    }
+
+    private function throwUnlessTicketocOk(\Illuminate\Http\Client\Response $response, string $fallback): void
+    {
         if ($response->status() === 409) {
             throw new RuntimeException('Ticketoc Stay is still disconnected. Ask a Hofros admin to click Connect Stay, then try again.');
         }
-
         if ($response->status() === 401) {
             throw new RuntimeException('Ticketoc rejected the Stay partner key. Ask a Hofros admin to save the same key and connect again.');
         }
-
+        if ($response->status() === 404) {
+            throw new RuntimeException('Ticketoc merchant ID was not found. Use the organization UUID from Ticketoc.');
+        }
         if ($response->failed()) {
-            $message = trim((string) ($response->json('message') ?: 'Ticketoc did not accept the rooms.'));
+            $message = trim((string) ($response->json('message') ?: $fallback));
             throw new RuntimeException($message);
         }
-
-        $result = is_array($response->json('result')) ? $response->json('result') : [];
-
-        return [
-            'properties' => (int) ($result['properties'] ?? count($properties)),
-            'rooms' => (int) ($result['rooms'] ?? $this->roomCount($userUuid)),
-        ];
     }
 }

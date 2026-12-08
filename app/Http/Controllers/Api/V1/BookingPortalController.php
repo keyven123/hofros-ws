@@ -342,9 +342,45 @@ class BookingPortalController extends Controller
         }
 
         return response()->json([
-            'message' => 'Captured '.$row->listing_count.' '.($row->listing_count === 1 ? 'room' : 'rooms').' for '.($row->external_organization_name ?: 'your Ticketoc organization').'.',
+            'message' => 'Connected to '.($row->external_organization_name ?: 'your Ticketoc organization').'. Map Hofros rooms to the stays you created on Ticketoc.',
             'settings' => $this->ticketocConnection->settingsPayload($row),
             'channel' => (new BookingPortalChannelResource($row))->resolve($request),
+        ]);
+    }
+
+    public function ticketocRooms(Request $request): JsonResponse
+    {
+        try {
+            $catalog = $this->ticketocConnection->roomCatalog($request->user()->uuid);
+        } catch (RuntimeException $e) {
+            throw new BookingPortalException($e->getMessage());
+        }
+
+        return response()->json($catalog);
+    }
+
+    public function ticketocMapRooms(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'mappings' => ['present', 'array', 'max:200'],
+            'mappings.*.stay_unit_uuid' => ['nullable', 'uuid'],
+            'mappings.*.hofros_unit_id' => ['required', 'uuid'],
+            'mappings.*.hofros_property_id' => ['nullable', 'string', 'max:64'],
+        ]);
+
+        try {
+            $catalog = $this->ticketocConnection->saveRoomMappings($request->user()->uuid, $data['mappings']);
+            $row = $this->portalRepository->ticketocRow($request->user()->uuid);
+        } catch (RuntimeException $e) {
+            throw new BookingPortalException($e->getMessage());
+        }
+
+        return response()->json([
+            'message' => 'Room mapping saved.',
+            'hofrosRooms' => $catalog['hofrosRooms'],
+            'ticketocRooms' => $catalog['ticketocRooms'],
+            'mapped' => $catalog['mapped'],
+            'settings' => $this->ticketocConnection->settingsPayload($row),
         ]);
     }
 

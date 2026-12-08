@@ -96,16 +96,18 @@ class TicketocPortalConnectionTest extends ApiTestCase
             ->assertJsonPath('settings.isConnected', true)
             ->assertJsonPath('settings.merchantId', $merchantId)
             ->assertJsonPath('settings.organizationName', 'Ticketoc Merchant')
-            ->assertJsonPath('settings.listingCount', 1)
+            ->assertJsonPath('settings.listingCount', 0)
             ->assertJsonPath('channel.isConnected', true);
 
         $this->assertDatabaseHas('booking_portal_connections', [
             'user_uuid' => $this->authUser->uuid,
             'portal_key' => BookingPortalRepository::TICKETOC_KEY,
             'is_connected' => 1,
-            'listing_count' => 1,
+            'listing_count' => 0,
             'external_organization_uuid' => $merchantId,
         ]);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/inventory'));
 
         $this->postJson('/api/v1/booking-portals/'.BookingPortalRepository::TICKETOC_KEY.'/sync')
             ->assertOk()
@@ -124,5 +126,103 @@ class TicketocPortalConnectionTest extends ApiTestCase
         $this->assertFalse((bool) $row->is_connected);
         $this->assertNull($row->external_api_secret);
         $this->assertNull($row->external_organization_uuid);
+    }
+
+    #[\PHPUnit\Framework\Attributes\Test]
+    public function testTicketocMapsExistingRoomsInsteadOfCreatingThem(): void
+    {
+        $this->authenticate();
+        $merchantId = (string) Str::uuid();
+        $stayUnitId = (string) Str::uuid();
+
+        config([
+            'services.ticketoc.base_url' => 'https://ticketoc.test/api/v1',
+            'services.ticketoc.ota_partner_key' => 'tkoc_test_partner_key_1234567890',
+        ]);
+        PartnerPortalIntegration::forPortal('ticketoc')?->update([
+            'api_base_url' => 'https://ticketoc.test/api/v1',
+            'is_enabled' => true,
+        ]);
+
+        $property = Property::factory()->create([
+            'user_uuid' => $this->authUser->uuid,
+            'property_name' => 'Harbor House',
+        ]);
+        $unit = Unit::factory()->create([
+            'user_uuid' => $this->authUser->uuid,
+            'property_uuid' => $property->uuid,
+            'name' => 'Deluxe Room',
+        ]);
+
+        Http::fake([
+            'https://ticketoc.test/api/v1/integrations/stay/organizations/'.$merchantId => Http::response([
+                'ok' => true,
+                'data' => ['uuid' => $merchantId, 'name' => 'Ticketoc Merchant'],
+            ]),
+            'https://ticketoc.test/api/v1/integrations/stay/organizations/'.$merchantId.'/rooms' => Http::sequence()
+                ->push([
+                    'ok' => true,
+                    'data' => [
+                        'rooms' => [[
+                            'stay_uuid' => (string) Str::uuid(),
+                            'stay_name' => 'Azure Hotel',
+                            'stay_status' => 'published',
+                            'unit_uuid' => $stayUnitId,
+                            'unit_name' => 'Deluxe',
+                            'price_per_night' => '1850.00',
+                            'currency' => 'PHP',
+                            'hofros_unit_id' => null,
+                        ]],
+                    ],
+                ])
+                ->push([
+                    'ok' => true,
+                    'data' => [
+                        'rooms' => [[
+                            'stay_name' => 'Azure Hotel',
+                            'unit_uuid' => $stayUnitId,
+                            'unit_name' => 'Deluxe',
+                            'hofros_unit_id' => $unit->uuid,
+                        ]],
+                    ],
+                ]),
+            'https://ticketoc.test/api/v1/integrations/stay/organizations/'.$merchantId.'/room-mappings' => Http::response([
+                'ok' => true,
+                'result' => ['mapped' => 1],
+                'data' => [
+                    'rooms' => [[
+                        'stay_name' => 'Azure Hotel',
+                        'unit_uuid' => $stayUnitId,
+                        'unit_name' => 'Deluxe',
+                        'hofros_unit_id' => $unit->uuid,
+                    ]],
+                ],
+            ]),
+        ]);
+
+        $this->postJson('/api/v1/booking-portals/ticketoc/connect', [
+            'merchant_id' => $merchantId,
+        ])->assertOk();
+
+        $this->getJson('/api/v1/booking-portals/ticketoc/rooms')
+            ->assertOk()
+            ->assertJsonPath('hofrosRooms.0.name', 'Deluxe Room')
+            ->assertJsonPath('hofrosRooms.0.propertyName', 'Harbor House')
+            ->assertJsonPath('ticketocRooms.0.stayName', 'Azure Hotel')
+            ->assertJsonPath('ticketocRooms.0.unitName', 'Deluxe');
+
+        $this->putJson('/api/v1/booking-portals/ticketoc/room-mappings', [
+            'mappings' => [[
+                'hofros_unit_id' => $unit->uuid,
+                'hofros_property_id' => $property->uuid,
+                'stay_unit_uuid' => $stayUnitId,
+            ]],
+        ])->assertOk()
+            ->assertJsonPath('mapped', 1)
+            ->assertJsonPath('settings.listingCount', 1)
+            ->assertJsonPath('ticketocRooms.0.hofrosUnitId', $unit->uuid);
+
+        Http::assertNotSent(fn ($request) => str_contains($request->url(), '/inventory'));
+        Http::assertSent(fn ($request) => str_contains($request->url(), '/room-mappings') && $request->method() === 'PUT');
     }
 }
