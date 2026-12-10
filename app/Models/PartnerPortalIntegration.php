@@ -166,6 +166,26 @@ class PartnerPortalIntegration extends Model
         $this->meta = $meta;
     }
 
+    /**
+     * Turn the portal off and drop stored credentials so merchants cannot keep using it.
+     */
+    public function cancel(): void
+    {
+        $meta = is_array($this->meta) ? $this->meta : [];
+        unset($meta['ota_partner_key'], $meta['stay_partner_prefix']);
+        if ($this->portal_key === 'ticketoc') {
+            $meta['stay_status'] = 'missing';
+            $meta['stay_last_error'] = null;
+            $meta['stay_last_tested_at'] = now()->toIso8601String();
+        }
+        $meta['cancelled_at'] = now()->toIso8601String();
+
+        $this->is_enabled = false;
+        $this->api_base_url = null;
+        $this->meta = $meta;
+        $this->save();
+    }
+
     public function markStay(string $status, ?string $error): void
     {
         $meta = is_array($this->meta) ? $this->meta : [];

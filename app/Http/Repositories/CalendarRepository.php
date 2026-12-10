@@ -20,9 +20,9 @@ class CalendarRepository
             ->where('user_uuid', $userUuid)
             ->where('status', 'active')
             ->orderBy('property_uuid')
-            ->orderBy('type')
+            ->orderBy('sort_order')
             ->orderBy('name')
-            ->get(['uuid', 'property_uuid', 'name', 'type', 'max_guests', 'bedrooms', 'beds', 'price_per_night', 'currency']);
+            ->get(['uuid', 'property_uuid', 'name', 'unit_names', 'type', 'max_guests', 'bedrooms', 'beds', 'price_per_night', 'currency']);
     }
 
     /**

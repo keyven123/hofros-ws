@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\Booking;
 use App\Models\Unit;
 use App\Services\Ticketoc\HofrosRoomCatalog;
+use App\Support\UnitNamePlacement;
 use App\Services\Ticketoc\HofrosStayCalendar;
+use App\Services\Ticketoc\TicketocStayConnectionService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -20,10 +22,15 @@ class PartnerTicketocController extends Controller
     public function __construct(
         private HofrosRoomCatalog $rooms,
         private HofrosStayCalendar $calendar,
+        private TicketocStayConnectionService $stay,
     ) {}
 
-    public function ping(): JsonResponse
+    public function ping(Request $request): JsonResponse
     {
+        if ($request->header('X-Stay-Link') === 'connect') {
+            $this->stay->acknowledgeTicketocConnect();
+        }
+
         return response()->json([
             'ok' => true,
             'platform' => 'hofros',
@@ -109,6 +116,11 @@ class PartnerTicketocController extends Controller
         $booking = Booking::query()->create([
             'user_uuid' => $unit->user_uuid,
             'unit_uuid' => $unit->uuid,
+            'unit_name' => UnitNamePlacement::pick(
+                $unit,
+                (string) $data['check_in_date'],
+                (string) $data['check_out_date'],
+            ),
             'reference' => $reference,
             'guest_name' => $data['guest_name'],
             'guest_email' => $data['guest_email'] ?? null,

@@ -24,6 +24,8 @@ class UnitResource extends JsonResource
             'propertyId' => $this->property_uuid,
             'propertyName' => $this->property?->property_name,
             'name' => $this->name,
+            'unitNames' => $this->namedUnits(),
+            'totalUnits' => $this->totalUnits(),
             'details' => $this->details,
             'description' => $this->description,
             'images' => is_array($this->images) ? $this->images : [],
@@ -36,5 +38,29 @@ class UnitResource extends JsonResource
             'status' => $this->status,
             'weekSchedule' => $week,
         ];
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function namedUnits(): array
+    {
+        $names = is_array($this->unit_names) ? $this->unit_names : [];
+        $clean = [];
+        foreach ($names as $name) {
+            $value = trim((string) $name);
+            if ($value !== '') {
+                $clean[] = $value;
+            }
+        }
+
+        return $clean;
+    }
+
+    private function totalUnits(): int
+    {
+        $count = count($this->namedUnits());
+
+        return $count > 0 ? $count : 1;
     }
 }

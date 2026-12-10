@@ -9,6 +9,7 @@ use App\Http\Requests\Calendar\ListCalendarRequest;
 use App\Models\Booking;
 use App\Models\Unit;
 use App\Models\UnitDateBlock;
+use App\Support\UnitNamePlacement;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Carbon;
 
@@ -41,6 +42,16 @@ class CalendarController extends Controller
             ]);
         }
 
+        $placed = Booking::query()
+            ->where('user_uuid', $userUuid)
+            ->whereIn('unit_uuid', $unitUuids)
+            ->where('status', '!=', Booking::STATUS_CANCELLED)
+            ->get()
+            ->groupBy('unit_uuid');
+        foreach ($units as $unit) {
+            UnitNamePlacement::assign($unit, $placed->get($unit->uuid, collect()));
+        }
+
         $bookings = $this->calendarRepository->getBookingsInRange($userUuid, $unitUuids, $from, $to);
         $blocks = $this->calendarRepository->getBlocksInRange($userUuid, $unitUuids, $from, $to);
 
@@ -56,6 +67,7 @@ class CalendarController extends Controller
                 'property_uuid' => $unit->property_uuid,
                 'property_name' => $unit->property?->property_name,
                 'name' => $unit->name,
+                'unit_names' => UnitNamePlacement::names($unit),
                 'type' => $unit->type,
                 'max_guests' => $unit->max_guests,
                 'bedrooms' => $unit->bedrooms,
@@ -71,6 +83,7 @@ class CalendarController extends Controller
                         'uuid' => $b->uuid,
                         'reference' => $b->reference,
                         'guest_name' => $b->guest_name,
+                        'unit_name' => $b->unit_name,
                         'check_in' => $b->check_in?->format('Y-m-d'),
                         'check_out' => $b->check_out?->format('Y-m-d'),
                         'status' => $b->status,

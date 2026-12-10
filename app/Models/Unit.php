@@ -30,6 +30,8 @@ class Unit extends Model
         'user_uuid',
         'property_uuid',
         'name',
+        'sort_order',
+        'unit_names',
         'details',
         'description',
         'images',
@@ -47,6 +49,7 @@ class Unit extends Model
         'user_uuid',
         'property_uuid',
         'name',
+        'unit_names',
         'details',
         'description',
         'images',
@@ -68,8 +71,27 @@ class Unit extends Model
             'beds' => 'integer',
             'price_per_night' => 'decimal:2',
             'images' => 'array',
+            'unit_names' => 'array',
             'week_schedule' => 'array',
         ];
+    }
+
+    /**
+     * A room with no named units still bills as one unit.
+     */
+    public function billableUnitCount(): int
+    {
+        $names = is_array($this->unit_names) ? $this->unit_names : [];
+        $unique = [];
+        foreach ($names as $name) {
+            $value = trim((string) $name);
+            if ($value === '') {
+                continue;
+            }
+            $unique[mb_strtolower($value)] = true;
+        }
+
+        return max(1, count($unique));
     }
 
     /** @return array<string, bool> */

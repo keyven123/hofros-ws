@@ -132,10 +132,11 @@ class SubscriptionBillingService
     public function syncRoomUsage(User|string $merchant): int
     {
         $merchantId = $merchant instanceof User ? $merchant->uuid : $merchant;
-        $count = Unit::query()
+        $count = (int) Unit::query()
             ->where('user_uuid', $merchantId)
             ->where('status', Unit::STATUS_ACTIVE)
-            ->count();
+            ->get(['unit_names'])
+            ->sum(fn (Unit $unit) => $unit->billableUnitCount());
 
         $this->updateUnitUsage($merchantId, SubscriptionUsageUnit::ROOMS, $count);
 
@@ -143,7 +144,7 @@ class SubscriptionBillingService
     }
 
     /**
-     * The baseline is the room band that covers the merchant's active rooms:
+     * The baseline is the band that covers the merchant's active units:
      * the smallest maximum that still fits, or the band with no room cap.
      */
     public function baselineForRoomCount(int $rooms): ?SubscriptionPlan
@@ -222,8 +223,8 @@ class SubscriptionBillingService
             ->keyBy('key');
 
         $roomLabel = $plan->max_rooms === null
-            ? 'Rooms'
-            : 'Rooms · maximum '.$plan->max_rooms;
+            ? 'Units'
+            : 'Units · maximum '.$plan->max_rooms;
 
         $items = [
             [

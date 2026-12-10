@@ -13,6 +13,7 @@ use App\Http\Resources\BookingResource;
 use App\Models\Booking;
 use App\Models\Unit;
 use App\Support\BookingStayConflict;
+use App\Support\UnitNamePlacement;
 use App\Support\UnitStayPricing;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -127,6 +128,7 @@ class BookingController extends Controller
         $booking = $this->bookingRepository->create([
             'user_uuid' => $request->user()->uuid,
             'unit_uuid' => $unit->uuid,
+            'unit_name' => UnitNamePlacement::pick($unit, $checkIn->toDateString(), $checkOut->toDateString()),
             'reference' => $this->bookingRepository->uniqueReference(),
             'guest_name' => $validated['guestName'],
             'guest_email' => $validated['guestEmail'],
@@ -243,6 +245,26 @@ class BookingController extends Controller
         $this->validateBookingStatusTransition($request, $booking, $nextStatus);
 
         $unit = $this->unitRepository->fetchOrThrow('uuid', $booking->unit_uuid, $request->user()->uuid);
+
+        $names = UnitNamePlacement::names($unit);
+        $requestedName = array_key_exists('unitName', $validated)
+            ? trim((string) ($validated['unitName'] ?? ''))
+            : null;
+        $roomChanged = array_key_exists('unitId', $validated)
+            && (string) $validated['unitId'] !== (string) $booking->getOriginal('unit_uuid');
+        if ($names === []) {
+            if ($roomChanged || array_key_exists('unitName', $validated)) {
+                $payload['unit_name'] = null;
+            }
+        } elseif ($requestedName !== null && $requestedName !== '' && in_array($requestedName, $names, true)) {
+            $payload['unit_name'] = $requestedName;
+        } elseif ($roomChanged || $requestedName === '') {
+            $payload['unit_name'] = UnitNamePlacement::pick(
+                $unit,
+                Carbon::parse($booking->check_in)->toDateString(),
+                Carbon::parse($booking->check_out)->toDateString(),
+            );
+        }
 
         $datesOrUnitChanged = array_key_exists('checkIn', $validated)
             || array_key_exists('checkOut', $validated)

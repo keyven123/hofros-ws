@@ -44,6 +44,7 @@ class Booking extends Model
     protected $fillable = [
         'user_uuid',
         'unit_uuid',
+        'unit_name',
         'reference',
         'guest_name',
         'guest_email',
@@ -63,6 +64,7 @@ class Booking extends Model
     public const DATA = [
         'user_uuid',
         'unit_uuid',
+        'unit_name',
         'reference',
         'guest_name',
         'guest_email',

@@ -30,6 +30,7 @@ class UpdateBookingRequest extends FormRequest
                 'uuid',
                 Rule::exists('units', 'uuid')->where(fn ($q) => $q->where('user_uuid', $this->user()->uuid)),
             ],
+            'unitName' => ['sometimes', 'nullable', 'string', 'max:64'],
             'guestName' => ['sometimes', 'required', 'string', 'max:255'],
             'guestEmail' => ['sometimes', 'required', 'string', 'email', 'max:255'],
             'guestPhone' => ['sometimes', 'required', 'string', 'max:64'],

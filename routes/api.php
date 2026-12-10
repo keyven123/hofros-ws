@@ -131,6 +131,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/partner-portals', [AdminPartnerPortalController::class, 'index']);
         Route::put('/partner-portals', [AdminPartnerPortalController::class, 'updateMany']);
         Route::post('/partner-portals/ticketoc/stay/connect', [AdminPartnerPortalController::class, 'connectStay']);
+        Route::post('/partner-portals/{portalKey}/cancel', [AdminPartnerPortalController::class, 'cancel']);
         Route::put('/partner-portals/{portalKey}', [AdminPartnerPortalController::class, 'update']);
     });
 
@@ -142,6 +143,7 @@ Route::prefix('v1')->group(function (): void {
 
         Route::get('/configuration/units', [UnitController::class, 'index']);
         Route::post('/configuration/units', [UnitController::class, 'store']);
+        Route::put('/configuration/units/reorder', [UnitController::class, 'reorder']);
         Route::post('/configuration/units/{id}/images', [UnitController::class, 'uploadImages']);
         Route::put('/configuration/units/{id}', [UnitController::class, 'update']);
         Route::patch('/configuration/units/{id}/week-schedule', [UnitController::class, 'updateWeekSchedule']);

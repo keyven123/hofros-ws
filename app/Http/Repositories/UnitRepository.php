@@ -22,6 +22,7 @@ class UnitRepository
         return $this->unit->newQuery()
             ->with(['property:uuid,property_name'])
             ->filters($filters)
+            ->orderBy('sort_order')
             ->orderBy('name');
     }
 
@@ -49,6 +50,9 @@ class UnitRepository
         if (! array_key_exists('week_schedule', $data) || ! is_array($data['week_schedule'] ?? null)) {
             $data['week_schedule'] = Unit::defaultWeekSchedule();
         }
+        $data['sort_order'] = (int) $this->unit->newQuery()
+            ->where('user_uuid', $data['user_uuid'] ?? null)
+            ->max('sort_order') + 1;
 
         return $this->unit->newQuery()->create($data);
     }

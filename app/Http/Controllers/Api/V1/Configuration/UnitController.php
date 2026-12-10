@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Configuration;
 use App\Http\Controllers\Controller;
 use App\Http\Repositories\UnitRepository;
 use App\Http\Requests\Unit\CreateUnitRequest;
+use App\Http\Requests\Unit\ReorderUnitsRequest;
 use App\Http\Requests\Unit\ListUnitRequest;
 use App\Http\Requests\Unit\UpdateUnitRequest;
 use App\Http\Requests\Unit\UpdateUnitWeekScheduleRequest;
@@ -50,6 +51,18 @@ class UnitController extends Controller
         return (new UnitResource($unit))
             ->response()
             ->setStatusCode(Response::HTTP_CREATED);
+    }
+
+    public function reorder(ReorderUnitsRequest $request): JsonResponse
+    {
+        $ids = $request->validated('unitIds');
+        foreach ($ids as $index => $uuid) {
+            $unit = $this->unitRepository->fetchOrThrow('uuid', (string) $uuid, $request->user()->uuid);
+            $unit->sort_order = $index;
+            $unit->save();
+        }
+
+        return response()->json(['ok' => true]);
     }
 
     public function update(UpdateUnitRequest $request, string $uuid): JsonResponse

@@ -6,6 +6,8 @@ use App\Http\Repositories\BookingPortalRepository;
 use App\Models\BookingPortalConnection;
 use App\Models\PartnerPortalIntegration;
 use App\Models\Unit;
+use App\Models\UnitRateInterval;
+use App\Support\UnitStayPricing;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use RuntimeException;
@@ -294,10 +296,16 @@ final class TicketocConnectionService
             if (! is_array($mapping)) {
                 continue;
             }
+            $hofrosUnitId = strtolower((string) ($mapping['hofros_unit_id'] ?? ''));
+            $rates = filled($mapping['stay_unit_uuid'] ?? null)
+                ? $this->ticketocRatePayload($hofrosUnitId)
+                : ['price_per_night' => null, 'rate_intervals' => null];
             $payload[] = [
                 'stay_unit_uuid' => filled($mapping['stay_unit_uuid'] ?? null) ? strtolower((string) $mapping['stay_unit_uuid']) : null,
-                'hofros_unit_id' => strtolower((string) ($mapping['hofros_unit_id'] ?? '')),
+                'hofros_unit_id' => $hofrosUnitId,
                 'hofros_property_id' => filled($mapping['hofros_property_id'] ?? null) ? (string) $mapping['hofros_property_id'] : null,
+                'price_per_night' => $rates['price_per_night'],
+                'rate_intervals' => $rates['rate_intervals'],
             ];
         }
 
@@ -364,6 +372,54 @@ final class TicketocConnectionService
         if (count($owned) !== count($ids)) {
             throw new RuntimeException('Choose rooms from this Hofros account.');
         }
+    }
+
+    /**
+     * Nightly amount Hofros shows for this room, plus the base-rate intervals behind it.
+     *
+     * @return array{price_per_night: float|null, rate_intervals: list<array<string, mixed>>|null}
+     */
+    private function ticketocRatePayload(string $unitId): array
+    {
+        $unit = Unit::query()->with('rateIntervals')->where('uuid', $unitId)->first();
+        if (! $unit instanceof Unit) {
+            return ['price_per_night' => null, 'rate_intervals' => null];
+        }
+
+        $intervals = [];
+        foreach ($unit->rateIntervals as $interval) {
+            if (! $interval instanceof UnitRateInterval || $interval->start_date === null || $interval->end_date === null) {
+                continue;
+            }
+            $days = is_array($interval->days_of_week) ? $interval->days_of_week : [];
+            $stored = is_array($interval->day_prices) ? $interval->day_prices : [];
+            $base = round((float) $interval->base_price, 2);
+            $prices = [];
+            foreach (UnitStayPricing::DAY_KEYS as $key) {
+                if (empty($days[$key])) {
+                    $prices[$key] = null;
+                    continue;
+                }
+                $prices[$key] = array_key_exists($key, $stored) && is_numeric($stored[$key])
+                    ? round((float) $stored[$key], 2)
+                    : $base;
+            }
+            $intervals[] = [
+                'name' => $interval->name ?: 'Hofros',
+                'start_date' => $interval->start_date->toDateString(),
+                'end_date' => $interval->end_date->toDateString(),
+                'min_los' => $interval->min_los,
+                'max_los' => $interval->max_los,
+                'closed_to_arrival' => (bool) $interval->closed_to_arrival,
+                'closed_to_departure' => (bool) $interval->closed_to_departure,
+                'prices' => $prices,
+            ];
+        }
+
+        return [
+            'price_per_night' => UnitStayPricing::displayMinNightlyForPortal($unit),
+            'rate_intervals' => $intervals,
+        ];
     }
 
     /**

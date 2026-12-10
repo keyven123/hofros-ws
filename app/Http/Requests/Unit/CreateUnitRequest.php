@@ -25,6 +25,8 @@ class CreateUnitRequest extends FormRequest
                 Rule::exists('properties', 'uuid')->where(fn ($query) => $query->where('user_uuid', $this->user()->uuid)),
             ],
             'name' => ['required', 'string', 'max:255'],
+            'unitNames' => ['nullable', 'array', 'max:200'],
+            'unitNames.*' => ['string', 'max:64'],
             'details' => ['nullable', 'string', 'max:500'],
             'description' => ['nullable', 'string', 'max:10000'],
             'images' => ['nullable', 'array', 'max:20'],
@@ -39,6 +41,42 @@ class CreateUnitRequest extends FormRequest
         ];
     }
 
+    protected function prepareForValidation(): void
+    {
+        if ($this->exists('unitNames')) {
+            $this->merge([
+                'unitNames' => $this->normalizedUnitNames($this->input('unitNames')),
+            ]);
+        }
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function normalizedUnitNames(mixed $names): array
+    {
+        if (! is_array($names)) {
+            return [];
+        }
+
+        $clean = [];
+        $seen = [];
+        foreach ($names as $name) {
+            $value = trim((string) $name);
+            if ($value === '') {
+                continue;
+            }
+            $key = mb_strtolower($value);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $clean[] = $value;
+        }
+
+        return $clean;
+    }
+
     /**
      * @return array<string, mixed>
      */
@@ -50,6 +88,7 @@ class CreateUnitRequest extends FormRequest
             'user_uuid' => $this->user()->uuid,
             'property_uuid' => $validated['propertyId'],
             'name' => $validated['name'],
+            'unit_names' => ($validated['unitNames'] ?? []) === [] ? null : $validated['unitNames'],
             'details' => $validated['details'] ?? null,
             'description' => $validated['description'] ?? null,
             'images' => $validated['images'] ?? [],

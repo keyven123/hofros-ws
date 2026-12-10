@@ -10,8 +10,10 @@ use Carbon\CarbonPeriod;
 use Illuminate\Support\Collection;
 
 /**
- * Merchant calendar for Ticketoc Stay. Hofros is the source of truth:
- * closed weekdays, date blocks, and firm bookings. Block and booking ends are exclusive.
+ * Merchant calendar for Ticketoc Stay. Hofros is the source of truth.
+ * Closed weekdays and date blocks close the room. A booking closes a night
+ * only when every named unit is taken. A room with no names counts as one unit.
+ * Block and booking ends are exclusive.
  */
 final class HofrosStayCalendar
 {
@@ -36,7 +38,7 @@ final class HofrosStayCalendar
             ])
             ->where('check_in', '<=', $toDate->toDateString())
             ->where('check_out', '>', $fromDate->toDateString())
-            ->get(['uuid', 'unit_uuid', 'check_in', 'check_out']);
+            ->get(['uuid', 'unit_uuid', 'unit_name', 'check_in', 'check_out']);
 
         $blocks = UnitDateBlock::query()
             ->whereIn('unit_uuid', $unitIds)
@@ -52,7 +54,7 @@ final class HofrosStayCalendar
             $nights = [];
             $this->markClosedWeekdays($nights, $unit, $fromDate, $toDate);
             $this->markExclusiveRanges($nights, $blocksByUnit->get($unit->uuid, collect()), 'start_date', 'end_date', $fromDate, $toDate);
-            $this->markExclusiveRanges($nights, $bookingsByUnit->get($unit->uuid, collect()), 'check_in', 'check_out', $fromDate, $toDate);
+            $this->markFullyBookedNights($nights, $unit, $bookingsByUnit->get($unit->uuid, collect()), $fromDate, $toDate);
 
             $payload[] = [
                 'id' => $unit->uuid,
@@ -80,6 +82,50 @@ final class HofrosStayCalendar
             $key = $keys[$day->dayOfWeekIso] ?? null;
             if ($key !== null && ($week[$key] ?? true) === false) {
                 $nights[$day->toDateString()] = true;
+            }
+        }
+    }
+
+    /**
+     * A night is fully booked when firm stays cover every named unit.
+     *
+     * @param  array<string, true>  $nights
+     * @param  Collection<int, Booking>  $bookings
+     */
+    private function markFullyBookedNights(array &$nights, Unit $unit, Collection $bookings, Carbon $from, Carbon $to): void
+    {
+        $capacity = $unit->billableUnitCount();
+        $counts = [];
+
+        foreach ($bookings as $booking) {
+            $start = $booking->check_in instanceof Carbon
+                ? $booking->check_in->copy()->startOfDay()
+                : Carbon::parse((string) $booking->check_in)->startOfDay();
+            $end = $booking->check_out instanceof Carbon
+                ? $booking->check_out->copy()->startOfDay()
+                : Carbon::parse((string) $booking->check_out)->startOfDay();
+            if ($end->lte($start)) {
+                continue;
+            }
+
+            $cursor = $start->greaterThan($from) ? $start->copy() : $from->copy();
+            $last = $end->copy()->subDay();
+            if ($last->greaterThan($to)) {
+                $last = $to->copy();
+            }
+            if ($last->lt($cursor)) {
+                continue;
+            }
+
+            foreach (CarbonPeriod::create($cursor, $last) as $day) {
+                $date = $day->toDateString();
+                $counts[$date] = ($counts[$date] ?? 0) + 1;
+            }
+        }
+
+        foreach ($counts as $date => $count) {
+            if ($count >= $capacity) {
+                $nights[$date] = true;
             }
         }
     }

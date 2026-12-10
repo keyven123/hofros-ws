@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1;
 
 use App\Http\Controllers\Controller;
+use App\Models\BookingPortalConnection;
 use App\Models\PartnerPortalIntegration;
 use App\Services\Ticketoc\TicketocStayConnectionService;
 use Illuminate\Http\JsonResponse;
@@ -16,6 +17,11 @@ class AdminPartnerPortalController extends Controller
     public function index(): JsonResponse
     {
         $rows = PartnerPortalIntegration::ensureCatalog();
+        $ticketoc = $rows->firstWhere('portal_key', 'ticketoc');
+        if ($ticketoc instanceof PartnerPortalIntegration) {
+            $this->stay->confirmIfTicketocLinked($ticketoc);
+            $rows = PartnerPortalIntegration::ensureCatalog();
+        }
 
         return response()->json([
             'integrations' => $rows->map(fn (PartnerPortalIntegration $row) => $row->toAdminArray())->values(),
@@ -121,6 +127,30 @@ class AdminPartnerPortalController extends Controller
         ]);
     }
 
+    public function cancel(string $portalKey): JsonResponse
+    {
+        $allowed = array_keys(PartnerPortalIntegration::CATALOG);
+        if (! in_array($portalKey, $allowed, true)) {
+            return response()->json(['message' => 'Unknown partner portal.'], 404);
+        }
+
+        $row = PartnerPortalIntegration::forPortal($portalKey);
+        if (! $row) {
+            return response()->json(['message' => 'Partner portal not found.'], 404);
+        }
+
+        $row->cancel();
+        $this->disconnectMerchants($portalKey);
+
+        return response()->json([
+            'message' => $row->name.' integration cancelled.',
+            'integration' => $row->fresh()->toAdminArray(),
+            'integrations' => PartnerPortalIntegration::ensureCatalog()
+                ->map(fn (PartnerPortalIntegration $item) => $item->toAdminArray())
+                ->values(),
+        ]);
+    }
+
     public function connectStay(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -159,6 +189,47 @@ class AdminPartnerPortalController extends Controller
                 ->map(fn (PartnerPortalIntegration $item) => $item->toAdminArray())
                 ->values(),
         ]);
+    }
+
+    private function disconnectMerchants(string $portalKey): void
+    {
+        $rows = BookingPortalConnection::query()
+            ->where('portal_key', $portalKey)
+            ->get();
+
+        foreach ($rows as $connection) {
+            if (! $connection->is_connected && ! $connection->is_active) {
+                continue;
+            }
+
+            $meta = is_array($connection->connection_meta) ? $connection->connection_meta : [];
+            $meta['last_error'] = null;
+            $meta['disconnected_at'] = now()->toIso8601String();
+            $meta['cancelled_by_admin'] = true;
+            unset(
+                $meta['ota_public'],
+                $meta['airbnb_listings'],
+                $meta['airbnb_listings_captured_at'],
+                $meta['airbnb_hosts'],
+                $meta['unit_mappings'],
+            );
+
+            $connection->update([
+                'is_connected' => false,
+                'is_active' => false,
+                'listing_count' => 0,
+                'has_sync_issue' => false,
+                'external_base_url' => null,
+                'external_merchant_email' => null,
+                'external_api_secret' => null,
+                'external_credentials' => null,
+                'external_access_token' => null,
+                'external_token_expires_at' => null,
+                'external_organization_uuid' => null,
+                'external_organization_name' => null,
+                'connection_meta' => $meta,
+            ]);
+        }
     }
 
     private function applyStayPartnerKey(PartnerPortalIntegration $row, mixed $key): void

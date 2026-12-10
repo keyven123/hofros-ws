@@ -31,6 +31,8 @@ class UpdateUnitRequest extends FormRequest
                 Rule::exists('properties', 'uuid')->where(fn ($query) => $query->where('user_uuid', $this->user()->uuid)),
             ],
             'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'unitNames' => ['sometimes', 'nullable', 'array', 'max:200'],
+            'unitNames.*' => ['string', 'max:64'],
             'details' => ['sometimes', 'nullable', 'string', 'max:500'],
             'description' => ['sometimes', 'nullable', 'string', 'max:10000'],
             'images' => ['sometimes', 'nullable', 'array', 'max:20'],
@@ -47,9 +49,40 @@ class UpdateUnitRequest extends FormRequest
 
     protected function prepareForValidation(): void
     {
-        $this->merge([
+        $merge = [
             'uuid' => $this->route('id') ?? $this->route('uuid'),
-        ]);
+        ];
+        if ($this->exists('unitNames')) {
+            $merge['unitNames'] = $this->normalizedUnitNames($this->input('unitNames'));
+        }
+        $this->merge($merge);
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function normalizedUnitNames(mixed $names): array
+    {
+        if (! is_array($names)) {
+            return [];
+        }
+
+        $clean = [];
+        $seen = [];
+        foreach ($names as $name) {
+            $value = trim((string) $name);
+            if ($value === '') {
+                continue;
+            }
+            $key = mb_strtolower($value);
+            if (isset($seen[$key])) {
+                continue;
+            }
+            $seen[$key] = true;
+            $clean[] = $value;
+        }
+
+        return $clean;
     }
 
     /**
@@ -63,6 +96,7 @@ class UpdateUnitRequest extends FormRequest
         $map = [
             'propertyId' => 'property_uuid',
             'name' => 'name',
+            'unitNames' => 'unit_names',
             'details' => 'details',
             'description' => 'description',
             'images' => 'images',
@@ -76,6 +110,10 @@ class UpdateUnitRequest extends FormRequest
             if (array_key_exists($from, $validated)) {
                 $payload[$to] = $validated[$from];
             }
+        }
+
+        if (array_key_exists('unit_names', $payload) && $payload['unit_names'] === []) {
+            $payload['unit_names'] = null;
         }
 
         if (array_key_exists('pricePerNight', $validated)) {

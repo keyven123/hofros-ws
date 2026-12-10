@@ -68,6 +68,56 @@ class TicketocStayConnectionService
         throw new RuntimeException($message);
     }
 
+    /**
+     * Ticketoc clicked Connect and called Hofros with the partner key.
+     */
+    public function acknowledgeTicketocConnect(): void
+    {
+        $row = PartnerPortalIntegration::forPortal('ticketoc');
+        if (! $row || $row->otaPartnerKey() === null) {
+            return;
+        }
+
+        $meta = is_array($row->meta) ? $row->meta : [];
+        if (($meta['stay_status'] ?? null) === 'connected') {
+            return;
+        }
+
+        $row->markStay('connected', null);
+    }
+
+    /**
+     * The admin page can be stale after Ticketoc connects. A successful Ticketoc ping
+     * means the partner key is accepted, so Stay is no longer waiting.
+     */
+    public function confirmIfTicketocLinked(PartnerPortalIntegration $row): void
+    {
+        $meta = is_array($row->meta) ? $row->meta : [];
+        $status = (string) ($meta['stay_status'] ?? '');
+        if (! in_array($status, ['ready', 'saved'], true) || $row->otaPartnerKey() === null) {
+            return;
+        }
+
+        $base = PartnerPortalIntegration::resolveBaseUrl('ticketoc');
+        if ($base === null) {
+            return;
+        }
+
+        try {
+            $response = Http::acceptJson()
+                ->timeout(8)
+                ->withToken($row->otaPartnerKey())
+                ->withHeaders(['X-Partner-Key' => $row->otaPartnerKey()])
+                ->get($this->pingUrl($base));
+        } catch (ConnectionException) {
+            return;
+        }
+
+        if ($response->successful() && $response->json('ok') === true) {
+            $row->markStay('connected', null);
+        }
+    }
+
     public function pingUrl(string $base): string
     {
         $base = rtrim(trim($base), '/');
