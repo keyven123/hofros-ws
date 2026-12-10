@@ -297,15 +297,17 @@ final class TicketocConnectionService
                 continue;
             }
             $hofrosUnitId = strtolower((string) ($mapping['hofros_unit_id'] ?? ''));
-            $rates = filled($mapping['stay_unit_uuid'] ?? null)
+            $linked = filled($mapping['stay_unit_uuid'] ?? null);
+            $rates = $linked
                 ? $this->ticketocRatePayload($hofrosUnitId)
                 : ['price_per_night' => null, 'rate_intervals' => null];
             $payload[] = [
-                'stay_unit_uuid' => filled($mapping['stay_unit_uuid'] ?? null) ? strtolower((string) $mapping['stay_unit_uuid']) : null,
+                'stay_unit_uuid' => $linked ? strtolower((string) $mapping['stay_unit_uuid']) : null,
                 'hofros_unit_id' => $hofrosUnitId,
                 'hofros_property_id' => filled($mapping['hofros_property_id'] ?? null) ? (string) $mapping['hofros_property_id'] : null,
                 'price_per_night' => $rates['price_per_night'],
                 'rate_intervals' => $rates['rate_intervals'],
+                'specs' => $linked ? $this->ticketocSpecPayload($hofrosUnitId) : null,
             ];
         }
 
@@ -372,6 +374,27 @@ final class TicketocConnectionService
         if (count($owned) !== count($ids)) {
             throw new RuntimeException('Choose rooms from this Hofros account.');
         }
+    }
+
+    /**
+     * Guest, bedroom, and bed counts Ticketoc should show for a linked room.
+     *
+     * @return array{type: ?string, details: ?string, max_guests: int, bedrooms: int, beds: int}|null
+     */
+    private function ticketocSpecPayload(string $unitId): ?array
+    {
+        $unit = Unit::query()->where('uuid', $unitId)->first();
+        if (! $unit instanceof Unit) {
+            return null;
+        }
+
+        return [
+            'type' => $unit->type,
+            'details' => $unit->details,
+            'max_guests' => (int) $unit->max_guests,
+            'bedrooms' => (int) $unit->bedrooms,
+            'beds' => (int) $unit->beds,
+        ];
     }
 
     /**
