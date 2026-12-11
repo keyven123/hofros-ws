@@ -10,16 +10,6 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::table('subscription_plans', function (Blueprint $table): void {
-            $table->decimal('base_price', 10, 2)->default(0)->after('price_per_room');
-        });
-
-        Schema::table('merchant_subscriptions', function (Blueprint $table): void {
-            $table->string('status', 24)->default('active')->after('subscription_plan_uuid');
-            $table->date('current_period_start')->nullable()->after('status');
-            $table->date('current_period_end')->nullable()->after('current_period_start');
-        });
-
         Schema::create('subscription_features', function (Blueprint $table): void {
             $table->uuid('uuid')->primary();
             $table->string('key')->unique();
@@ -56,10 +46,26 @@ return new class extends Migration
         });
 
         $now = now();
-        foreach ([
-            ['sms_notifications', 'SMS Notifications', 'Text alerts for new bookings, check-in, and check-out.', 500, 1],
-            ['advanced_analytics', 'Advanced Analytics', 'Extra revenue and occupancy reports on the analytics page.', 800, 2],
-        ] as [$key, $name, $description, $price, $order]) {
+        // [key, name, description, monthly_price, sort_order, is_active]
+        $features = [
+            ['dashboard', 'Home', 'The merchant home dashboard.', 0, 1, true],
+            ['calendar', 'Calendar', 'Availability calendar for rooms.', 99, 2, true],
+            ['bookings', 'Bookings', 'Reservation list and booking actions.', 149, 3, true],
+            ['discount', 'Discount', 'Discount codes for guests.', 99, 4, true],
+            ['messages', 'Messages', 'Guest messaging.', 99, 5, true],
+            ['customers', 'Customers', 'Guest profiles and stay history.', 149, 6, true],
+            ['analytics', 'Analytics', 'Occupancy and revenue reports.', 199, 7, true],
+            ['portals', 'Booking Portals', 'OTA channels and your direct booking website.', 199, 8, true],
+            ['configuration', 'Configuration', 'Properties, rooms, and rates.', 99, 9, true],
+            ['payment_gateway', 'Payment Gateway', 'Connect PayMongo, PayPal, or Paynamics for guest checkout.', 149, 10, true],
+            ['billing', 'Billing', 'Subscription invoices, payments, and module activation.', 0, 11, true],
+            ['advanced', 'Advanced', 'Profile, team users, and account settings.', 249, 12, true],
+            // Retired add-ons, kept inactive.
+            ['sms_notifications', 'SMS Notifications', 'Text alerts for new bookings, check-in, and check-out.', 500, 1, false],
+            ['advanced_analytics', 'Advanced Analytics', 'Extra revenue and occupancy reports on the analytics page.', 800, 2, false],
+        ];
+
+        foreach ($features as [$key, $name, $description, $price, $order, $isActive]) {
             DB::table('subscription_features')->insert([
                 'uuid' => (string) Str::uuid(),
                 'key' => $key,
@@ -67,7 +73,7 @@ return new class extends Migration
                 'description' => $description,
                 'monthly_price' => $price,
                 'currency' => 'PHP',
-                'is_active' => true,
+                'is_active' => $isActive,
                 'sort_order' => $order,
                 'created_at' => $now,
                 'updated_at' => $now,
@@ -80,13 +86,5 @@ return new class extends Migration
         Schema::dropIfExists('subscription_usage_units');
         Schema::dropIfExists('subscription_feature_toggles');
         Schema::dropIfExists('subscription_features');
-
-        Schema::table('merchant_subscriptions', function (Blueprint $table): void {
-            $table->dropColumn(['status', 'current_period_start', 'current_period_end']);
-        });
-
-        Schema::table('subscription_plans', function (Blueprint $table): void {
-            $table->dropColumn('base_price');
-        });
     }
 };

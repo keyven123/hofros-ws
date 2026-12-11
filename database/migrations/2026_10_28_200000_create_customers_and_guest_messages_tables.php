@@ -10,9 +10,10 @@ return new class extends Migration
     {
         Schema::create('customers', function (Blueprint $table) {
             $table->uuid('uuid')->primary();
-            $table->string('first_name');
-            $table->string('last_name');
+            $table->string('full_name')->default('');
             $table->string('email')->unique();
+            $table->string('contact_number', 30)->default('');
+            $table->string('address')->default('');
             $table->string('password');
             $table->rememberToken();
             $table->timestamps();
@@ -28,6 +29,7 @@ return new class extends Migration
             $table->timestamps();
 
             $table->index(['merchant_user_uuid', 'customer_uuid', 'created_at'], 'guest_messages_thread_index');
+            $table->index('customer_uuid');
         });
     }
 

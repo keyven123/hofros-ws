@@ -16,7 +16,7 @@ return new class extends Migration
             $table->string('role', 32)->default('staff');
             $table->timestamps();
 
-            $table->index(['owner_user_uuid', 'email']);
+            $table->unique(['owner_user_uuid', 'email']);
             $table->index(['created_at', 'updated_at'], 'team_members_timestamp_index');
         });
     }

@@ -12,6 +12,7 @@ return new class extends Migration
             $table->uuid('uuid')->primary()->unique()->index();
             $table->uuid('user_uuid')->index();
             $table->uuid('unit_uuid')->index();
+            $table->string('unit_name', 64)->nullable();
             $table->string('reference', 40)->unique();
             $table->string('guest_name', 255)->nullable()->index();
             $table->string('guest_email', 255)->nullable()->index();
@@ -31,6 +32,8 @@ return new class extends Migration
 
             $table->index(['user_uuid', 'status']);
             $table->index(['user_uuid', 'check_in']);
+            $table->index(['user_uuid', 'created_at']);
+            $table->index(['unit_uuid', 'check_in', 'check_out'], 'bookings_unit_stay_index');
             $table->index(['created_at', 'updated_at'], 'bookings_timestamp_index');
         });
     }

@@ -10,6 +10,7 @@ return new class extends Migration
     {
         Schema::create('marketing_prospects', function (Blueprint $table): void {
             $table->uuid('uuid')->primary();
+            $table->uuid('owner_user_uuid')->nullable()->index();
             $table->string('kind', 24);
             $table->string('name');
             $table->string('contact_name')->nullable();

@@ -17,6 +17,7 @@ return new class extends Migration
             $table->string('slug')->unique();
             $table->string('description')->nullable();
             $table->decimal('price_per_room', 10, 2)->default(0);
+            $table->decimal('base_price', 10, 2)->default(0);
             $table->string('currency', 8)->default('PHP');
             $table->unsignedInteger('max_rooms')->nullable();
             $table->json('modules');
@@ -29,6 +30,9 @@ return new class extends Migration
             $table->uuid('uuid')->primary();
             $table->uuid('user_uuid')->unique();
             $table->uuid('subscription_plan_uuid')->index();
+            $table->string('status', 24)->default('active');
+            $table->date('current_period_start')->nullable();
+            $table->date('current_period_end')->nullable();
             $table->timestamps();
         });
 

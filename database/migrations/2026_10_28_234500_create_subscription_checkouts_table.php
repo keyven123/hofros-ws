@@ -10,7 +10,7 @@ return new class extends Migration
     {
         Schema::create('subscription_checkouts', function (Blueprint $table): void {
             $table->uuid('uuid')->primary();
-            $table->uuid('user_uuid');
+            $table->uuid('user_uuid')->index();
             $table->string('checkout_session_id')->nullable()->unique();
             $table->decimal('amount', 10, 2);
             $table->string('currency', 8)->default('PHP');

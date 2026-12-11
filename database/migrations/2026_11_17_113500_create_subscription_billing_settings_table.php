@@ -14,6 +14,8 @@ return new class extends Migration
             $table->uuid('uuid')->primary();
             $table->unsignedTinyInteger('yearly_discount_percent')->default(66);
             $table->unsignedTinyInteger('two_year_discount_percent')->default(70);
+            $table->unsignedSmallInteger('free_trial_days')->default(30);
+            $table->json('registration_module_keys')->nullable();
             $table->timestamps();
         });
 
@@ -22,6 +24,15 @@ return new class extends Migration
             'uuid' => (string) Str::uuid(),
             'yearly_discount_percent' => 66,
             'two_year_discount_percent' => 70,
+            'free_trial_days' => 30,
+            'registration_module_keys' => json_encode([
+                'dashboard',
+                'calendar',
+                'bookings',
+                'portals',
+                'configuration',
+                'billing',
+            ]),
             'created_at' => $now,
             'updated_at' => $now,
         ]);

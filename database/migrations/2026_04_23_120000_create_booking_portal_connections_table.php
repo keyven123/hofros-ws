@@ -27,6 +27,15 @@ return new class extends Migration
             $table->string('guest_portal_accent_color', 16)->nullable();
             $table->string('guest_portal_hero_image_url', 2048)->nullable();
             $table->json('guest_portal_layout')->nullable();
+            $table->string('external_base_url')->nullable();
+            $table->string('external_merchant_email')->nullable();
+            $table->text('external_api_secret')->nullable();
+            $table->text('external_credentials')->nullable();
+            $table->text('external_access_token')->nullable();
+            $table->timestamp('external_token_expires_at')->nullable();
+            $table->uuid('external_organization_uuid')->nullable()->index();
+            $table->string('external_organization_name')->nullable();
+            $table->json('connection_meta')->nullable();
             $table->timestamps();
 
             $table->unique(['user_uuid', 'portal_key']);

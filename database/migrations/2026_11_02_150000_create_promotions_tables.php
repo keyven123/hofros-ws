@@ -12,6 +12,7 @@ return new class extends Migration
             $table->uuid('uuid')->primary()->unique()->index();
             $table->uuid('user_uuid')->index();
             $table->string('promotion_type', 32)->index();
+            $table->string('name', 120)->nullable();
             $table->boolean('is_enabled')->default(false)->index();
             $table->date('start_date')->nullable();
             $table->date('end_date')->nullable();
@@ -23,7 +24,7 @@ return new class extends Migration
             $table->timestamps();
             $table->softDeletes();
 
-            $table->unique(['user_uuid', 'promotion_type']);
+            $table->index(['user_uuid', 'promotion_type']);
             $table->index(['user_uuid', 'is_enabled']);
             $table->index(['created_at', 'updated_at'], 'promotions_timestamp_index');
         });

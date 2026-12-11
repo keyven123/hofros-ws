@@ -14,6 +14,8 @@ return new class extends Migration
             $table->uuid('user_uuid')->index();
             $table->uuid('property_uuid')->index();
             $table->string('name')->index();
+            $table->unsignedInteger('sort_order')->default(0);
+            $table->json('unit_names')->nullable();
             $table->string('details', 500)->nullable();
             $table->text('description')->nullable();
             $table->json('images')->nullable();

@@ -8,12 +8,6 @@ return new class extends Migration
 {
     public function up(): void
     {
-        if (! Schema::hasColumn('users', 'account_status')) {
-            Schema::table('users', function (Blueprint $table): void {
-                $table->string('account_status', 24)->default('active')->after('is_platform_admin');
-            });
-        }
-
         Schema::create('subscription_payments', function (Blueprint $table): void {
             $table->uuid('uuid')->primary();
             $table->uuid('user_uuid');
@@ -30,9 +24,5 @@ return new class extends Migration
     public function down(): void
     {
         Schema::dropIfExists('subscription_payments');
-
-        Schema::table('users', function (Blueprint $table): void {
-            $table->dropColumn('account_status');
-        });
     }
 };
